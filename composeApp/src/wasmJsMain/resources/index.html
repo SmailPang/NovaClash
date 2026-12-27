@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<link rel="icon" type="image/png" href="./icon.png">
+<title>NovaClash</title>
+<link rel="stylesheet" href="styles.css">
+<script>
+  // Suppress default browser context menu so Miuix right-click popups work cleanly.
+  window.addEventListener('contextmenu', e => e.preventDefault());
+  // As in the Miuix web example, let the MiSans resolver handle missing glyphs.
+  const browserFetch = window.fetch.bind(window);
+  window.fetch = (input, init) => {
+    const url = typeof input === 'string' ? input : input.url || String(input);
+    if (url.startsWith('https://fonts.gstatic.com/s/')) {
+      return Promise.reject(new Error('Using MiSans fallback'));
+    }
+    return browserFetch(input, init);
+  };
+</script>
+<script defer src="composeApp.js"></script>
+</head>
+<body><div id="composeApp"></div></body>
+</html>
+
+

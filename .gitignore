@@ -1,0 +1,50 @@
+# Logs
+logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+# Dependencies & Build Outputs
+node_modules
+dist
+dist-ssr
+*.local
+src-tauri/target/
+
+# Editor directories and files
+.vscode/*
+!.vscode/extensions.json
+.idea
+.DS_Store
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+
+# Gradle / Kotlin
+.gradle/
+.kotlin/
+build/
+.kotlin-js-store/
+
+# Local workspace / release / design files
+.legacy-frontend/
+.tmp-test/
+release/
+NovaClash-Preview.cmd
+*.psd
+
+# Local private plugins (excluded from public repository)
+plugins/
+
+# Large runtime binaries (place manually in src-tauri/resources/ before building)
+src-tauri/resources/mihomo.exe
+src-tauri/resources/mihomo
+src-tauri/resources/geoip.metadb
+src-tauri/resources/GeoSite.dat
+src-tauri/resources/Country.mmdb
+src-tauri/resources/GeoIP.dat

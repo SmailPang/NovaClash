@@ -1,0 +1,291 @@
+//! The mihomo process: where its binary and data live, and the HTTP control
+//! channel it exposes to the rest of the app.
+
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+
+use serde::Serialize;
+
+/// What the core is doing right now, as the UI sees it.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KernelStatus {
+    pub uptime: Option<u64>,
+    pub running: bool,
+    pub core_running: bool,
+    pub mixed_port: u16,
+    pub pid: Option<u32>,
+    pub api: Option<String>,
+}
+
+/// The pieces of a config the control channel needs, kept beside it so the
+/// process can be stopped without re-reading the file.
+#[derive(Clone, Debug)]
+pub struct Control {
+    pub base: String,
+    pub secret: String,
+}
+
+pub struct Kernel {
+    started: Option<std::time::Instant>,
+    child: Option<Child>,
+    control: Option<Control>,
+    #[cfg(windows)]
+    job: Option<std::os::windows::io::OwnedHandle>,
+}
+
+impl Default for Kernel {
+    fn default() -> Self {
+        Self {
+            child: None,
+            started: None,
+            control: None,
+            #[cfg(windows)]
+            job: None,
+        }
+    }
+}
+
+impl Kernel {
+    pub fn status(&mut self) -> KernelStatus {
+        let alive = match self.child.as_mut() {
+            Some(child) => matches!(child.try_wait(), Ok(None)),
+            None => false,
+        };
+        if !alive {
+            self.started = None;
+            self.child = None;
+            self.control = None;
+        }
+        KernelStatus {
+            uptime: self.started.map(|start| start.elapsed().as_secs()),
+            running: alive,
+            core_running: alive,
+            mixed_port: 0,
+            pid: self.child.as_ref().map(|child| child.id()),
+            api: self.control.as_ref().map(|control| control.base.clone()),
+        }
+    }
+
+    pub fn control(&self) -> Option<&Control> {
+        if self.child.is_some() {
+            self.control.as_ref()
+        } else {
+            None
+        }
+    }
+
+    /// Starts the core on `config`, replacing any process already running.
+    pub fn start(&mut self, binary: &Path, work_dir: &Path, config: &Path) -> Result<Control, String> {
+        self.stop();
+
+        if !binary.is_file() {
+            return Err(format!("core not found: {}", binary.display()));
+        }
+        std::fs::create_dir_all(work_dir).map_err(|error| error.to_string())?;
+        seed_geodata(binary, work_dir);
+
+        let control = read_control(config)?;
+        let mut command = Command::new(binary);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
+        }
+        let mut child = command.current_dir(work_dir)
+            .arg("-d")
+            .arg(work_dir)
+            .arg("-f")
+            .arg(config)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|error| format!("failed to start core: {error}"))?;
+
+        if let Some(stdout) = child.stdout.take() {
+            std::thread::spawn(move || {
+                use std::io::{BufRead, BufReader};
+                for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                    crate::logs::record_core_line("stdout", &line);
+                }
+            });
+        }
+        if let Some(stderr) = child.stderr.take() {
+            std::thread::spawn(move || {
+                use std::io::{BufRead, BufReader};
+                for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+                    crate::logs::record_core_line("stderr", &line);
+                }
+            });
+        }
+
+        #[cfg(windows)]
+        match supervise(&child) {
+            Ok(job) => self.job = Some(job),
+            Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("无法托管内核进程：{error}"));
+            }
+        }
+        self.child = Some(child);
+        self.started = Some(std::time::Instant::now());
+        self.control = Some(control.clone());
+        Ok(control)
+    }
+
+    pub fn stop(&mut self) {
+        if let Some(mut child) = self.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        self.control = None;
+        #[cfg(windows)]
+        { self.job = None; }
+    }
+}
+
+impl Drop for Kernel {
+    fn drop(&mut self) { self.stop(); }
+}
+
+// Keep only our own child in a kill-on-close job, including during dev rebuilds.
+#[cfg(windows)]
+fn supervise(child: &Child) -> std::io::Result<std::os::windows::io::OwnedHandle> {
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use windows_sys::Win32::System::JobObjects::*;
+    // SAFETY: the returned non-null handle is owned once; child and info stay alive for both calls.
+    unsafe {
+        let raw = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+        if raw.is_null() { return Err(std::io::Error::last_os_error()); }
+        let job = OwnedHandle::from_raw_handle(raw);
+        let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        if SetInformationJobObject(raw, JobObjectExtendedLimitInformation,
+            (&info as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(), std::mem::size_of_val(&info) as u32) == 0
+            || AssignProcessToJobObject(raw, child.as_raw_handle()) == 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(job)
+    }
+}
+
+fn is_valid_mmdb(path: &Path) -> bool {
+    use std::io::{Read, Seek, SeekFrom};
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return false;
+    };
+    let Ok(len) = file.metadata().map(|m| m.len()) else {
+        return false;
+    };
+    if len < 100_000 {
+        return false;
+    }
+    let tail_len = len.min(128 * 1024);
+    if file.seek(SeekFrom::End(-(tail_len as i64))).is_err() {
+        return false;
+    }
+    let mut buf = vec![0u8; tail_len as usize];
+    if file.read_exact(&mut buf).is_err() {
+        return false;
+    }
+    const MARKER: &[u8] = b"\xab\xcd\xefMaxMind.com";
+    buf.windows(MARKER.len()).any(|w| w == MARKER)
+}
+
+/// Copies bundled GeoIP/GeoSite databases next to `mihomo.exe` into `work_dir`
+/// if missing or corrupted, so first launch never stalls downloading from GitHub without a proxy.
+fn seed_geodata(binary: &Path, work_dir: &Path) {
+    let Some(res_dir) = binary.parent() else {
+        return;
+    };
+    for name in ["geoip.metadb", "GeoSite.dat", "Country.mmdb", "GeoIP.dat"] {
+        let src = res_dir.join(name);
+        if !src.is_file() {
+            continue;
+        }
+        let dest = work_dir.join(name);
+        let is_mmdb = name.ends_with(".metadb") || name.ends_with(".mmdb");
+        let valid = if is_mmdb {
+            is_valid_mmdb(&dest)
+        } else {
+            std::fs::metadata(&dest).map(|m| m.len() >= 100_000).unwrap_or(false)
+        };
+        if !valid {
+            let _ = std::fs::copy(&src, &dest);
+        }
+    }
+}
+
+/// Pulls the controller address and secret out of a config this app wrote.
+fn read_control(config: &Path) -> Result<Control, String> {
+    let text = std::fs::read_to_string(config).map_err(|error| error.to_string())?;
+    let mut base = None;
+    let mut secret = String::new();
+    for line in text.lines() {
+        let line = line.trim_end();
+        if let Some(value) = line.strip_prefix("external-controller:") {
+            let value = value.trim().trim_matches('"').to_string();
+            if !value.is_empty() {
+                base = Some(if value.starts_with("http") {
+                    value
+                } else {
+                    format!("http://{value}")
+                });
+            }
+        } else if let Some(value) = line.strip_prefix("secret:") {
+            secret = value.trim().trim_matches('"').to_string();
+        }
+    }
+    match base {
+        Some(base) => Ok(Control { base, secret }),
+        None => Err("config has no external-controller".to_string()),
+    }
+}
+
+/// Where the app keeps its core and generated configs.
+/// When a `.portable` or `portable.txt` marker exists beside the executable,
+/// all runtime data stays in a local `data/` directory beside the app.
+pub fn data_dir() -> PathBuf {
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            if dir.join(".portable").exists() || dir.join("portable.txt").exists() {
+                return dir.join("data");
+            }
+        }
+    }
+    let base = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(PathBuf::from))
+        .unwrap_or_else(|| PathBuf::from("."));
+    base.join("NovaClash2")
+}
+
+/// The core ships beside the app's own executable.
+pub fn core_path() -> PathBuf {
+    let name = if cfg!(windows) {
+        "mihomo.exe"
+    } else {
+        "mihomo"
+    };
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let beside = dir.join(name);
+            if beside.is_file() {
+                return beside;
+            }
+            let resources = dir.join("resources").join(name);
+            if resources.is_file() {
+                return resources;
+            }
+        }
+    }
+    #[cfg(debug_assertions)]
+    {
+        let dev_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("resources").join(name);
+        if dev_path.is_file() {
+            return dev_path;
+        }
+    }
+    data_dir().join(name)}

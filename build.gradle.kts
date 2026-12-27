@@ -1,0 +1,14 @@
+plugins {
+    kotlin("multiplatform") version "2.5.0" apply false
+    id("org.jetbrains.kotlin.plugin.compose") version "2.5.0" apply false
+    id("org.jetbrains.compose") version "1.13.0" apply false
+}
+
+tasks.register<Sync>("syncDist") {
+    dependsOn(":composeApp:wasmJsBrowserDistribution")
+    from(project(":composeApp").layout.buildDirectory.dir("dist/wasmJs/productionExecutable"))
+    into(layout.projectDirectory.dir("dist"))
+    doFirst {
+        check(source.files.any { it.name == "composeApp.js" }) { "Missing Compose bundle" }
+    }
+}

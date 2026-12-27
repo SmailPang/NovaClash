@@ -1,0 +1,36 @@
+plugins {
+    kotlin("multiplatform")
+    id("org.jetbrains.kotlin.plugin.compose")
+    id("org.jetbrains.compose")
+}
+
+kotlin {
+    jvmToolchain(21)
+    wasmJs {
+        outputModuleName = "composeApp"
+        browser {
+            commonWebpackConfig {
+                outputFileName = "composeApp.js"
+            }
+        }
+        binaries.executable()
+    }
+    sourceSets {
+        commonMain.dependencies {
+            implementation("org.jetbrains.compose.components:components-resources:1.13.0")
+        }
+        wasmJsMain.dependencies {
+            implementation("org.jetbrains.compose.foundation:foundation:1.13.0")
+            implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")
+            for (artifact in listOf("miuix-ui", "miuix-preference", "miuix-icons-symbol", "miuix-squircle", "miuix-glass", "miuix-blur")) {
+                implementation("top.yukonga.miuix.kmp:$artifact:0.9.5-rc06")
+            }
+            npm("yaml", "2.9.1")
+        }
+    }
+}
+
+compose.resources {
+    generateResClass = always
+    packageOfResClass = "novaclash.resources"
+}
