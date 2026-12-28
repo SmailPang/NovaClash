@@ -313,6 +313,35 @@ object AndroidBackend {
             doc["rules"] = listOf("MATCH,DIRECT")
         }
 
+        // Android lacks /etc/resolv.conf, so Mihomo MUST always have explicit DNS servers
+        // (both for background delay tests and when VPN TUN is active).
+        val androidBootstrapDns = listOf("223.5.5.5", "119.29.29.29")
+        val androidDefaultNameservers = listOf("223.5.5.5", "119.29.29.29", "https://dns.alidns.com/dns-query")
+        val existingDnsRaw = doc["dns"] as? Map<*, *>
+        val dnsMap = LinkedHashMap<String, Any?>()
+        if (existingDnsRaw != null) {
+            for ((k, v) in existingDnsRaw) {
+                if (k != null) dnsMap[k.toString()] = v
+            }
+        }
+        fun sanitizeDnsList(raw: Any?, fallback: List<String>): List<String> {
+            val list = (raw as? List<*>)
+                ?.mapNotNull { it?.toString()?.trim() }
+                ?.filter { it.isNotBlank() && !it.equals("system", ignoreCase = true) }
+                .orEmpty()
+            return if (list.isNotEmpty()) list else fallback
+        }
+        dnsMap["enable"] = true
+        dnsMap["ipv6"] = ipv6
+        dnsMap["default-nameserver"] = sanitizeDnsList(dnsMap["default-nameserver"], androidBootstrapDns)
+        dnsMap["proxy-server-nameserver"] = sanitizeDnsList(dnsMap["proxy-server-nameserver"], androidBootstrapDns)
+        dnsMap["nameserver"] = sanitizeDnsList(dnsMap["nameserver"], androidDefaultNameservers)
+        if (forVpn) {
+            if (dnsMap["enhanced-mode"] == null) dnsMap["enhanced-mode"] = "fake-ip"
+            if (dnsMap["fake-ip-range"] == null) dnsMap["fake-ip-range"] = "198.18.0.1/16"
+        }
+        doc["dns"] = dnsMap
+
         if (forVpn) {
             val tunMap = LinkedHashMap<String, Any?>()
             tunMap["enable"] = true
@@ -324,18 +353,6 @@ object AndroidBackend {
                 tunMap["file-descriptor"] = tunFd
             }
             doc["tun"] = tunMap
-
-            val existingDns = doc["dns"] as? Map<*, *>
-            if (existingDns == null || existingDns["enable"] != true) {
-                val dnsMap = LinkedHashMap<String, Any?>()
-                dnsMap["enable"] = true
-                dnsMap["ipv6"] = ipv6
-                dnsMap["enhanced-mode"] = "fake-ip"
-                dnsMap["fake-ip-range"] = "198.18.0.1/16"
-                dnsMap["default-nameserver"] = listOf("223.5.5.5", "119.29.29.29")
-                dnsMap["nameserver"] = listOf("223.5.5.5", "119.29.29.29", "https://dns.alidns.com/dns-query")
-                doc["dns"] = dnsMap
-            }
         } else {
             doc["tun"] = linkedMapOf("enable" to false)
         }

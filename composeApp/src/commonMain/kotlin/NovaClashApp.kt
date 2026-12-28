@@ -2,7 +2,11 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -376,20 +380,8 @@ private fun NovaClash(app: ClashStore, hasCustomBg: Boolean = false, bgBitmap: I
             val transparentSurface = hasCustomBg
             val floatingGlassBar = mobile && LocalGlassLevel.current != GlassLevel.Off
             val contentBackdrop = rememberLayerBackdrop()
-            val pagerScope = rememberCoroutineScope()
-            val mobilePagerState = rememberPagerState(initialPage = 0, pageCount = { mobileTabs.size })
             val mainTabListStates = remember { List(mobileTabs.size) { androidx.compose.foundation.lazy.LazyListState() } }
             val currentTabIdx = mobileTabs.indexOfFirst { it.first == page }.coerceAtLeast(0)
-            LaunchedEffect(currentTabIdx, mobile) {
-                if (mobile && mobilePagerState.currentPage != currentTabIdx) {
-                    val distance = kotlin.math.abs(mobilePagerState.currentPage - currentTabIdx)
-                    if (distance == 1) {
-                        mobilePagerState.animateScrollToPage(currentTabIdx, animationSpec = PagerNavigationSpringSpec)
-                    } else {
-                        mobilePagerState.scrollToPage(currentTabIdx)
-                    }
-                }
-            }
             val mainContentScaffold: @Composable () -> Unit = {
             if (mobile) {
                 val density = LocalDensity.current
@@ -409,9 +401,16 @@ private fun NovaClash(app: ClashStore, hasCustomBg: Boolean = false, bgBitmap: I
                             .layerBackdrop(contentBackdrop)
                     ) {
                         PageBackgroundLayer(bgBitmap = bgBitmap, opacity = app.bgOpacity, blur = app.bgBlur)
-                        HorizontalPager(
-                            state = mobilePagerState,
-                            userScrollEnabled = false,
+                        AnimatedContent(
+                            targetState = currentTabIdx,
+                            transitionSpec = {
+                                val forward = targetState > initialState
+                                val slideSpec = spring<IntOffset>(dampingRatio = 0.88f, stiffness = 420f)
+                                (slideInHorizontally(slideSpec) { if (forward) it / 3 else -it / 3 } +
+                                    fadeIn(tween(180))) togetherWith
+                                    (slideOutHorizontally(slideSpec) { if (forward) -it / 4 else it / 4 } +
+                                        fadeOut(tween(140)))
+                            },
                             modifier = Modifier.fillMaxSize()
                         ) { tabIdx ->
                             val targetPage = mobileTabs[tabIdx].first
@@ -1132,7 +1131,9 @@ private fun PluginLoginDialog(
                     val revealed = showPwd[fKey] == true
                     val maskTransform = remember {
                         OutputTransformation {
-                            if (length > 0) replace(0, length, "•".repeat(length))
+                            for (i in 0 until length) {
+                                replace(i, i + 1, "•")
+                            }
                         }
                     }
                     TextField(
@@ -1140,6 +1141,11 @@ private fun PluginLoginDialog(
                         label = label,
                         enabled = !submitting,
                         lineLimits = TextFieldLineLimits.SingleLine,
+                        keyboardOptions = if (isPassword) {
+                            KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false)
+                        } else {
+                            KeyboardOptions.Default
+                        },
                         outputTransformation = if (isPassword && !revealed) maskTransform else null,
                         trailingIcon = if (isPassword) {
                             {

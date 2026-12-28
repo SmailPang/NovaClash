@@ -1818,25 +1818,42 @@ fun Profiles(app: ClashStore) {
             val hasUrl = p.text("url").isNotEmpty()
             val isUpdating = app.updatingProfileId == id
 
+            val mobileCard = isMobile()
             Box(Modifier.fillMaxWidth()) {
                 AdaptiveCard(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .pointerInput(id) {
-                            awaitPointerEventScope {
-                                while (true) {
-                                    val event = awaitPointerEvent()
-                                    if (event.type == PointerEventType.Press && event.buttons.isSecondaryPressed) {
-                                        contextMenuPos = event.changes.firstOrNull()?.position ?: Offset.Zero
-                                        contextMenuId = id
+                        .then(
+                            if (mobileCard) {
+                                Modifier.pointerInput(id, active, app.busy) {
+                                    detectTapGestures(
+                                        onTap = {
+                                            if (!active && !app.busy) app.switchProfile(id)
+                                        },
+                                        onLongPress = { pos ->
+                                            contextMenuPos = pos
+                                            contextMenuId = id
+                                        }
+                                    )
+                                }
+                            } else {
+                                Modifier.pointerInput(id) {
+                                    awaitPointerEventScope {
+                                        while (true) {
+                                            val event = awaitPointerEvent()
+                                            if (event.type == PointerEventType.Press && event.buttons.isSecondaryPressed) {
+                                                contextMenuPos = event.changes.firstOrNull()?.position ?: Offset.Zero
+                                                contextMenuId = id
+                                            }
+                                        }
                                     }
                                 }
                             }
-                        },
+                        ),
                     insideMargin = PaddingValues(16.dp),
-                    onClick = {
+                    onClick = if (mobileCard) null else ({
                         if (!active && !app.busy) app.switchProfile(id)
-                    }
+                    })
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
