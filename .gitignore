@@ -30,6 +30,12 @@ src-tauri/target/
 .kotlin/
 build/
 .kotlin-js-store/
+local.properties
+
+# Android large binaries (downloaded before building)
+androidApp/src/main/jniLibs/
+androidApp/src/main/assets/geoip.metadb
+androidApp/src/main/assets/GeoSite.dat
 
 # Local workspace / release / design files
 .legacy-frontend/

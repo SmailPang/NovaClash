@@ -43,6 +43,7 @@ import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
@@ -565,25 +566,17 @@ fun OverviewDashboard(app: ClashStore) {
     }
 
     val settings = s.settings
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalAlignment = Alignment.Top
-    ) {
-        Column(
-            modifier = Modifier.weight(3f),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+    val heroCard: @Composable () -> Unit = {
+        AdaptiveCard(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(216.dp)
+                .onGloballyPositioned { cardRootPos = it.positionInRoot() },
+            insideMargin = PaddingValues(0.dp),
+            colors = CardDefaults.defaultColors(
+                color = if (translucentHero) MiuixTheme.colorScheme.surfaceContainer else baseCardBg
+            )
         ) {
-            AdaptiveCard(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(216.dp)
-                    .onGloballyPositioned { cardRootPos = it.positionInRoot() },
-                insideMargin = PaddingValues(0.dp),
-                colors = CardDefaults.defaultColors(
-                    color = if (translucentHero) MiuixTheme.colorScheme.surfaceContainer else baseCardBg
-                )
-            ) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -634,7 +627,10 @@ fun OverviewDashboard(app: ClashStore) {
                                     { app.syncIp(force = true) }
                                 } else null
                             )
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Column(
+                                modifier = Modifier.weight(1f, fill = false),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -647,7 +643,8 @@ fun OverviewDashboard(app: ClashStore) {
                                         ),
                                         color = MiuixTheme.colorScheme.onSurfaceContainer,
                                         maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
                                     )
                                     IconButton(
                                         onClick = { hideIp = !hideIp },
@@ -741,96 +738,148 @@ fun OverviewDashboard(app: ClashStore) {
                     }
                 }
             }
-            }
+        }
+    }
 
-            // 连接概览下方同宽卡片：模式切换 + 同行系统代理/虚拟网卡开关（无分割线）
-            AdaptiveCard(
-                modifier = Modifier.fillMaxWidth().height(128.dp),
-                insideMargin = PaddingValues(16.dp)
+    val modeAndProxyCard: @Composable () -> Unit = {
+        // 连接概览下方同宽卡片：模式切换 + 同行系统代理/虚拟网卡开关（无分割线）
+        AdaptiveCard(
+            modifier = Modifier.fillMaxWidth().height(128.dp),
+            insideMargin = PaddingValues(16.dp)
+        ) {
+            Column(
+                modifier = Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.SpaceBetween
             ) {
-                Column(
-                    modifier = Modifier.fillMaxSize(),
-                    verticalArrangement = Arrangement.SpaceBetween
+                AdaptiveTabRow(
+                    tabs = listOf("规则", "全局", "直连"),
+                    selectedTabIndex = modes.indexOf(settings.text("mode")).coerceAtLeast(0),
+                    onTabSelected = { app.execute("set_mode", obj("mode" to JsonPrimitive(modes[it]))) },
+                    maxWidth = 240.dp,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(24.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    AdaptiveTabRow(
-                        tabs = listOf("规则", "全局", "直连"),
-                        selectedTabIndex = modes.indexOf(settings.text("mode")).coerceAtLeast(0),
-                        onTabSelected = { app.execute("set_mode", obj("mode" to JsonPrimitive(modes[it]))) },
-                        maxWidth = 240.dp,
-                        modifier = Modifier.fillMaxWidth()
-                    )
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(24.dp),
+                        modifier = Modifier.weight(1f),
+                        horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            modifier = Modifier.weight(1f),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "系统代理",
-                                style = MiuixTheme.textStyles.body1,
-                                color = MiuixTheme.colorScheme.onSurfaceContainer
-                            )
-                            Switch(
-                                checked = settings.flag("systemProxy"),
-                                onCheckedChange = { app.patch("systemProxy", JsonPrimitive(it)) },
-                                enabled = !app.busy
-                            )
-                        }
-                        Row(
-                            modifier = Modifier.weight(1f),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "虚拟网卡",
-                                style = MiuixTheme.textStyles.body1,
-                                color = MiuixTheme.colorScheme.onSurfaceContainer
-                            )
-                            Switch(
-                                checked = settings.flag("tun"),
-                                onCheckedChange = { app.patch("tun", JsonPrimitive(it)) },
-                                enabled = !app.busy && !s.starting
-                            )
-                        }
+                        Text(
+                            text = "系统代理",
+                            style = MiuixTheme.textStyles.body1,
+                            color = MiuixTheme.colorScheme.onSurfaceContainer
+                        )
+                        Switch(
+                            checked = settings.flag("systemProxy"),
+                            onCheckedChange = { app.patch("systemProxy", JsonPrimitive(it)) },
+                            enabled = !app.busy
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "虚拟网卡",
+                            style = MiuixTheme.textStyles.body1,
+                            color = MiuixTheme.colorScheme.onSurfaceContainer
+                        )
+                        Switch(
+                            checked = settings.flag("tun"),
+                            onCheckedChange = { app.patch("tun", JsonPrimitive(it)) },
+                            enabled = !app.busy && !s.starting
+                        )
                     }
                 }
             }
-
-            // 左下角剩余空间大卡片：实时连接 / 最近请求 / DNS 查询（三标签切换）
-            ActivityMonitorCard(
-                app = app,
-                active = active,
-                currentNode = currentNode,
-                modifier = Modifier.fillMaxWidth()
-            )
         }
+    }
 
-        Column(
-            modifier = Modifier.weight(2f),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            TrafficCard(
-                app = app,
-                active = active,
-                modifier = Modifier.fillMaxWidth()
-            )
-            SubscriptionCard(
-                app = app,
-                modifier = Modifier.fillMaxWidth()
-            )
-            NodeSelectCard(
-                app = app,
-                modifier = Modifier.fillMaxWidth()
-            )
-            MemoryCard(
-                app = app,
-                active = active,
-                modifier = Modifier.fillMaxWidth()
-            )
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val compact = isMobile() || maxWidth < 680.dp
+        if (compact) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                heroCard()
+                TrafficCard(
+                    app = app,
+                    active = active,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                modeAndProxyCard()
+                SubscriptionCard(
+                    app = app,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                NodeSelectCard(
+                    app = app,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                MemoryCard(
+                    app = app,
+                    active = active,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                ActivityMonitorCard(
+                    app = app,
+                    active = active,
+                    currentNode = currentNode,
+                    cardHeight = 320.dp,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.Top
+            ) {
+                Column(
+                    modifier = Modifier.weight(3f),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    heroCard()
+                    modeAndProxyCard()
+                    // 左下角剩余空间大卡片：实时连接 / 最近请求 / DNS 查询（三标签切换）
+                    ActivityMonitorCard(
+                        app = app,
+                        active = active,
+                        currentNode = currentNode,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
+                Column(
+                    modifier = Modifier.weight(2f),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    TrafficCard(
+                        app = app,
+                        active = active,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    SubscriptionCard(
+                        app = app,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    NodeSelectCard(
+                        app = app,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    MemoryCard(
+                        app = app,
+                        active = active,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
         }
     }
 }
@@ -849,6 +898,7 @@ private fun ActivityMonitorCard(
     app: ClashStore,
     active: Boolean,
     currentNode: String,
+    cardHeight: Dp = 252.dp,
     modifier: Modifier = Modifier,
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
@@ -1011,7 +1061,7 @@ private fun ActivityMonitorCard(
     }
 
     AdaptiveCard(
-        modifier = modifier.height(252.dp),
+        modifier = modifier.height(cardHeight),
         insideMargin = PaddingValues(16.dp)
     ) {
         Column(modifier = Modifier.fillMaxSize()) {

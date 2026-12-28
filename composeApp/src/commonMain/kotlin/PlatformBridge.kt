@@ -3,6 +3,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 
 expect fun isDesktop(): Boolean
+expect fun isMobile(): Boolean
 expect fun currentWindowLabel(): String
 expect suspend fun invoke(cmd: String, args: JsonObject = emptyObject): JsonElement
 

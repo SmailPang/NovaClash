@@ -15,6 +15,8 @@ private external fun isDesktopJs(): Boolean
 
 actual fun isDesktop(): Boolean = isDesktopJs()
 
+actual fun isMobile(): Boolean = false
+
 @JsFun("() => window.__TAURI_INTERNALS__?.metadata?.currentWindow?.label || ''")
 private external fun currentWindowLabelJs(): String
 

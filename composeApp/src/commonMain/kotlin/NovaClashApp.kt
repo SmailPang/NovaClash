@@ -220,8 +220,20 @@ private fun NovaClash(app: ClashStore, hasCustomBg: Boolean = false) {
         page = idx
         if (idx != 5) settingsStack = emptyList()
     }
+    val mobile = isMobile()
+    val navItems = remember(icons) { pages.zip(icons) }
+    val kernelStatusColor = when {
+        app.state.starting || (app.native && !app.coreCheckedOnce) -> Color(0xFFF59E0B)
+        !app.native || app.state.coreRunning -> Color(0xFF16A34A)
+        else -> Color(0xFFE94634)
+    }
+    val kernelStatusText = when {
+        app.state.starting || (app.native && !app.coreCheckedOnce) -> "内核连接中"
+        !app.native || app.state.coreRunning -> "内核已连接"
+        else -> "内核未连接"
+    }
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val wide = maxWidth >= 840.dp
+        val wide = !mobile && maxWidth >= 840.dp
         val height = maxHeight
         Row(Modifier.fillMaxSize()) {
             if (wide) {
@@ -242,16 +254,6 @@ private fun NovaClash(app: ClashStore, hasCustomBg: Boolean = false) {
                             color = MiuixTheme.colorScheme.onSurface
                         )
                     }
-                }
-                val kernelStatusColor = when {
-                    app.state.starting || (app.native && !app.coreCheckedOnce) -> Color(0xFFF59E0B)
-                    !app.native || app.state.coreRunning -> Color(0xFF16A34A)
-                    else -> Color(0xFFE94634)
-                }
-                val kernelStatusText = when {
-                    app.state.starting || (app.native && !app.coreCheckedOnce) -> "内核连接中"
-                    !app.native || app.state.coreRunning -> "内核已连接"
-                    else -> "内核未连接"
                 }
                 val railFooter: @Composable () -> Unit = {
                     Row(
@@ -325,38 +327,99 @@ private fun NovaClash(app: ClashStore, hasCustomBg: Boolean = false) {
                 }
             }
             val transparentSurface = hasCustomBg
+            val onSettingsSubpage = page == 5 && settingsStack.isNotEmpty()
             Scaffold(
                 modifier = Modifier.weight(1f),
                 containerColor = if (transparentSurface) Color.Transparent else MiuixTheme.colorScheme.surface,
+                contentWindowInsets = if (mobile) WindowInsets(0, 0, 0, 0) else WindowInsets.systemBars,
                 topBar = {
-                    val dragMod = if (!app.desktop) Modifier else Modifier.pointerInput(Unit) {
-                        detectDragGestures(onDragStart = { app.window("start_dragging") }) { _, _ -> }
-                    }
-                    SmallTopAppBar(
-                        title = "",
-                        color = if (transparentSurface) Color.Transparent else MiuixTheme.colorScheme.surface,
-                        modifier = dragMod,
-                        actions = {
-                            if (app.desktop) {
-                                IconButton(onClick = { app.window("minimize") }) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(width = 13.dp, height = 1.8.dp)
-                                            .clip(CircleShape)
-                                            .background(MiuixTheme.colorScheme.onSurface)
+                    if (mobile) {
+                        if (!onSettingsSubpage) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .statusBarsPadding()
+                                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Image(
+                                        painter = painterResource(Res.drawable.app_icon),
+                                        contentDescription = "NovaClash",
+                                        modifier = Modifier.size(28.dp)
+                                    )
+                                    Text(
+                                        text = "NovaClash",
+                                        style = MiuixTheme.textStyles.title3.copy(fontWeight = FontWeight.Bold),
+                                        color = MiuixTheme.colorScheme.onSurface
                                     )
                                 }
-                                IconButton(onClick = { app.window("close") }) {
-                                    Icon(symbols.Close1.toImageVector(), "关闭")
+                                Surface(
+                                    shape = CircleShape,
+                                    color = kernelStatusColor.copy(alpha = 0.14f)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(7.dp)
+                                                .clip(CircleShape)
+                                                .background(kernelStatusColor)
+                                        )
+                                        Text(
+                                            text = kernelStatusText,
+                                            style = MiuixTheme.textStyles.footnote1.copy(fontWeight = FontWeight.Medium),
+                                            color = kernelStatusColor
+                                        )
+                                    }
                                 }
                             }
                         }
-                    )
+                    } else {
+                        val dragMod = if (!app.desktop) Modifier else Modifier.pointerInput(Unit) {
+                            detectDragGestures(onDragStart = { app.window("start_dragging") }) { _, _ -> }
+                        }
+                        SmallTopAppBar(
+                            title = "",
+                            color = if (transparentSurface) Color.Transparent else MiuixTheme.colorScheme.surface,
+                            modifier = dragMod,
+                            actions = {
+                                if (app.desktop) {
+                                    IconButton(onClick = { app.window("minimize") }) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(width = 13.dp, height = 1.8.dp)
+                                                .clip(CircleShape)
+                                                .background(MiuixTheme.colorScheme.onSurface)
+                                        )
+                                    }
+                                    IconButton(onClick = { app.window("close") }) {
+                                        Icon(symbols.Close1.toImageVector(), "关闭")
+                                    }
+                                }
+                            }
+                        )
+                    }
                 },
                 bottomBar = {
-                    if (!wide) NavigationBar {
-                        pages.forEachIndexed { i, title ->
-                            NavigationBarItem(page == i, { selectPage(i) }, icons[i], title)
+                    if (mobile) {
+                        AdaptiveNavigationBar(
+                            items = navItems,
+                            selectedIndex = page,
+                            onSelect = selectPage
+                        )
+                    } else if (!wide) {
+                        NavigationBar {
+                            pages.forEachIndexed { i, title ->
+                                NavigationBarItem(page == i, { selectPage(i) }, icons[i], title)
+                            }
                         }
                     }
                 }
@@ -409,7 +472,7 @@ private fun NovaClash(app: ClashStore, hasCustomBg: Boolean = false) {
                                 Box(
                                     modifier = Modifier
                                         .align(Alignment.BottomEnd)
-                                        .padding(24.dp)
+                                        .padding(end = if (mobile) 20.dp else 24.dp, bottom = if (mobile) 16.dp else 24.dp)
                                 ) {
                                     AdaptiveFab(
                                         onClick = { addMenuOpen = true },
@@ -493,7 +556,7 @@ private fun NovaClash(app: ClashStore, hasCustomBg: Boolean = false) {
                                 Box(
                                     modifier = Modifier
                                         .align(Alignment.BottomEnd)
-                                        .padding(24.dp)
+                                        .padding(end = if (mobile) 20.dp else 24.dp, bottom = if (mobile) 16.dp else 24.dp)
                                 ) {
                                     AdaptiveFab(onClick = { app.importPluginFile() }) {
                                         Icon(
@@ -530,7 +593,7 @@ private fun NovaClash(app: ClashStore, hasCustomBg: Boolean = false) {
                                     title = targetSubpage,
                                     expandable = false,
                                     progressiveBlur = false,
-                                    defaultWindowInsetsPadding = false,
+                                    defaultWindowInsetsPadding = mobile,
                                     backdrop = if (transparentSurface) rootBackdrop else subBackdrop,
                                     isContentScrolled = listState.canScrollBackward,
                                     bandBrush = if (transparentSurface) clearBand else GlassTopAppBarDefaults.bandBrush(MiuixTheme.colorScheme.surface),
@@ -579,7 +642,7 @@ private fun NovaClash(app: ClashStore, hasCustomBg: Boolean = false) {
                                     start = if (wide) 24.dp else 12.dp,
                                     end = if (wide) 24.dp else 12.dp,
                                     top = 8.dp,
-                                    bottom = 32.dp
+                                    bottom = if (mobile && (targetPage == 2 || targetPage == 4)) 88.dp else 32.dp
                                 )
                             ) {
                                 when (targetPage) {

@@ -13,3 +13,4 @@ dependencyResolutionManagement {
 }
 rootProject.name = "NovaClash"
 include(":composeApp")
+include(":androidApp")

@@ -10,6 +10,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import top.yukonga.miuix.kmp.basic.*
@@ -351,6 +352,56 @@ fun AdaptiveTextField(
             enabled = enabled,
             lineLimits = lineLimits
         )
+    }
+}
+
+@Composable
+fun AdaptiveNavigationBar(
+    items: List<Pair<String, ImageVector>>,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val level = LocalGlassLevel.current
+    val backdrop = LocalGlassBackdrop.current
+    val hasCustomBg = LocalHasCustomBg.current
+    val cardOpacity = LocalCardOpacity.current
+    if (level == GlassLevel.Standard && backdrop != null) {
+        val glassItems = remember(items) {
+            items.map { (label, icon) ->
+                GlassNavigationItem(icon = icon, label = label)
+            }
+        }
+        Box(
+            modifier = modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            GlassNavigationBar(
+                items = glassItems,
+                selectedIndex = selectedIndex,
+                onSelect = onSelect,
+                backdrop = backdrop,
+                defaultWindowInsetsPadding = false
+            )
+        }
+    } else {
+        NavigationBar(
+            modifier = modifier,
+            color = if (hasCustomBg) MiuixTheme.colorScheme.surface.copy(alpha = cardOpacity) else MiuixTheme.colorScheme.surface,
+            defaultWindowInsetsPadding = true
+        ) {
+            items.forEachIndexed { index, (label, icon) ->
+                NavigationBarItem(
+                    selected = selectedIndex == index,
+                    onClick = { onSelect(index) },
+                    icon = icon,
+                    label = label
+                )
+            }
+        }
     }
 }
 
