@@ -262,7 +262,7 @@ private val aboutMarkdown = """
 
 ## 版本与技术栈
 
-- **应用版本**：`v0.1.0-rc6`
+- **应用版本**：`v0.1.0-rc7`
 - **代理内核**：`Mihomo (Clash.Meta)`
 - **桌面框架**：`Tauri v2` · `Compose Multiplatform`
 - **界面组件**：`Miuix 0.9.5-rc06`
@@ -415,7 +415,7 @@ private fun sections(page: String?, settings: JsonObject): List<Section> = when 
             Link("备份与恢复", "本地备份与 WebDAV 设置"),
             Link("通用", "启动与后台、入站、连接与日志"),
             Link("高级配置", "网络、DNS、虚拟网卡、域名嗅探与时间同步")),
-        Section("其他", Link("免责声明", "使用说明、隐私与责任"), Link("关于", "NovaClash v0.1.0-rc6")))
+        Section("其他", Link("免责声明", "使用说明、隐私与责任"), Link("关于", "NovaClash v0.1.0-rc7")))
     "外观与主题" -> listOf(
         Section("显示",
             Choice("themeColor", "主题色", listOf("默认", "蓝色", "绿色", "紫色", "橙色"))),

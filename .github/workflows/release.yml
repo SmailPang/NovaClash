@@ -95,17 +95,9 @@ jobs:
 
           if ($mt) {
             $manifestPath = Join-Path $env:TEMP "comctl6.manifest"
-            @'
-          <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-          <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
-            <dependency>
-              <dependentAssembly>
-                <assemblyIdentity type="win32" name="Microsoft.Windows.Common-Controls" version="6.0.0.0" processorArchitecture="*" publicKeyToken="6595b64144ccf1df" language="*"/>
-              </dependentAssembly>
-            </dependency>
-          </assembly>
-          '@ | Set-Content -Path $manifestPath -Encoding UTF8
-            & $mt.FullName -nologo -manifest $manifestPath -outputresource:"$testExe;1"
+            $manifestXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0"><dependency><dependentAssembly><assemblyIdentity type="win32" name="Microsoft.Windows.Common-Controls" version="6.0.0.0" processorArchitecture="*" publicKeyToken="6595b64144ccf1df" language="*"/></dependentAssembly></dependency></assembly>'
+            Set-Content -Path $manifestPath -Value $manifestXml -Encoding UTF8
+            & $mt.FullName -nologo -manifest $manifestPath "-outputresource:$testExe;1"
             if ($LASTEXITCODE -ne 0) { throw "mt.exe failed with exit code $LASTEXITCODE" }
           }
 
@@ -155,6 +147,12 @@ jobs:
             Copy-Item -Path $_.FullName -Destination $outDir -Force
           }
 
+          $sums = Get-ChildItem -Path $outDir -File | ForEach-Object {
+            $h = (Get-FileHash $_.FullName -Algorithm SHA256).Hash
+            "$h  $($_.Name)"
+          }
+          Set-Content -Path (Join-Path $outDir "SHA256SUMS.txt") -Value $sums -Encoding UTF8
+
           Get-ChildItem $outDir | Format-Table Name, Length
 
       - name: Upload workflow artifacts
@@ -168,4 +166,5 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: release-assets/*
+          prerelease: ${{ contains(github.ref_name, '-') }}
           generate_release_notes: true
