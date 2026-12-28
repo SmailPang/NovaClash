@@ -1349,9 +1349,17 @@ pub fn run() {
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 let state = window.state::<AppState>();
-                if window.label() == "main" && state.settings.lock().unwrap().close_to_tray {
+                let (close_to_tray, lightweight) = {
+                    let s = state.settings.lock().unwrap();
+                    (s.close_to_tray, s.extra_bool("lightweightMode", false))
+                };
+                if window.label() == "main" && close_to_tray {
                     api.prevent_close();
-                    let _ = window.destroy();
+                    if lightweight {
+                        let _ = window.destroy();
+                    } else {
+                        let _ = window.hide();
+                    }
                 }
             }
         })
