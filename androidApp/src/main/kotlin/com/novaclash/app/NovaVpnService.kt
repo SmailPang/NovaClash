@@ -9,7 +9,7 @@ import android.content.pm.ServiceInfo
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
-import android.system.OsConstants
+import android.system.Os
 import android.util.Log
 import com.novaclash.android.AndroidBackend
 import java.io.BufferedReader
@@ -29,6 +29,8 @@ class NovaVpnService : VpnService() {
 
         private const val CHANNEL_ID = "novaclash_vpn"
         private const val NOTIFICATION_ID = 1001
+        private const val TUN_INHERITED_FD = 2
+        private val fdHandoffLock = Any()
 
         @Volatile
         var isRunning: Boolean = false
@@ -108,19 +110,26 @@ class NovaVpnService : VpnService() {
             val pfd = builder.establish() ?: error("无法建立系统 VPN 隧道")
             tunInterface = pfd
 
-            val tunFd = pfd.fd
-            clearCloseOnExec(pfd.fileDescriptor)
-            AndroidBackend.injectTunFdIntoConfig(configPath, tunFd)
+            AndroidBackend.injectTunFdIntoConfig(configPath, TUN_INHERITED_FD)
 
             val dataDirFile = File(dataDir).apply { mkdirs() }
-            val process = ProcessBuilder(
-                bin.absolutePath,
-                "-d", dataDirFile.absolutePath,
-                "-f", configPath
-            ).apply {
-                directory(dataDirFile)
-                redirectErrorStream(true)
-            }.start()
+            val process = synchronized(fdHandoffLock) {
+                val savedStderr = Os.dup(FileDescriptor.err)
+                try {
+                    Os.dup2(pfd.fileDescriptor, TUN_INHERITED_FD)
+                    ProcessBuilder(
+                        bin.absolutePath,
+                        "-d", dataDirFile.absolutePath,
+                        "-f", configPath
+                    ).apply {
+                        directory(dataDirFile)
+                        redirectError(ProcessBuilder.Redirect.INHERIT)
+                    }.start()
+                } finally {
+                    runCatching { Os.dup2(savedStderr, TUN_INHERITED_FD) }
+                    runCatching { Os.close(savedStderr) }
+                }
+            }
 
             mihomoProcess = process
             isRunning = true
@@ -146,21 +155,6 @@ class NovaVpnService : VpnService() {
             stopVpnInternal(notifyBackend = false)
             completeStartCallback(Result.failure(t))
             stopSelf()
-        }
-    }
-
-    private fun clearCloseOnExec(fd: FileDescriptor) {
-        runCatching {
-            val osClass = Class.forName("android.system.Os")
-            val fcntlInt = osClass.getMethod(
-                "fcntlInt",
-                FileDescriptor::class.java,
-                Int::class.javaPrimitiveType,
-                Int::class.javaPrimitiveType
-            )
-            fcntlInt.invoke(null, fd, OsConstants.F_SETFD, 0)
-        }.onFailure {
-            Log.w(TAG, "Unable to clear FD_CLOEXEC: ${it.message}")
         }
     }
 
