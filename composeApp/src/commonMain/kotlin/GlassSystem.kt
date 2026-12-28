@@ -361,11 +361,13 @@ fun AdaptiveNavigationBar(
     selectedIndex: Int,
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier,
+    backdropOverride: Backdrop? = null,
 ) {
     val level = LocalGlassLevel.current
-    val backdrop = LocalGlassBackdrop.current
+    val backdrop = backdropOverride ?: LocalGlassBackdrop.current
     val hasCustomBg = LocalHasCustomBg.current
     val cardOpacity = LocalCardOpacity.current
+    val activeColor = MiuixTheme.colorScheme.primary
     if (level == GlassLevel.Standard && backdrop != null) {
         val glassItems = remember(items) {
             items.map { (label, icon) ->
@@ -384,10 +386,14 @@ fun AdaptiveNavigationBar(
                 selectedIndex = selectedIndex,
                 onSelect = onSelect,
                 backdrop = backdrop,
+                selectedColor = activeColor,
                 defaultWindowInsetsPadding = false
             )
         }
     } else {
+        val itemColors = NavigationBarDefaults.navigationBarItemColors(
+            selectedContentColor = activeColor
+        )
         NavigationBar(
             modifier = modifier,
             color = if (hasCustomBg) MiuixTheme.colorScheme.surface.copy(alpha = cardOpacity) else MiuixTheme.colorScheme.surface,
@@ -398,7 +404,8 @@ fun AdaptiveNavigationBar(
                     selected = selectedIndex == index,
                     onClick = { onSelect(index) },
                     icon = icon,
-                    label = label
+                    label = label,
+                    colors = itemColors
                 )
             }
         }

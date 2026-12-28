@@ -343,8 +343,13 @@ private fun NovaClash(app: ClashStore, hasCustomBg: Boolean = false) {
             }
             val transparentSurface = hasCustomBg
             val onSettingsSubpage = page == 5 && settingsStack.isNotEmpty()
+            val floatingGlassBar = mobile && LocalGlassLevel.current == GlassLevel.Standard
+            val contentBackdrop = rememberLayerBackdrop()
+            Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
             Scaffold(
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(if (floatingGlassBar) Modifier.layerBackdrop(contentBackdrop) else Modifier),
                 containerColor = if (transparentSurface) Color.Transparent else MiuixTheme.colorScheme.surface,
                 contentWindowInsets = if (mobile) WindowInsets(0, 0, 0, 0) else WindowInsets.systemBars,
                 topBar = {
@@ -356,45 +361,18 @@ private fun NovaClash(app: ClashStore, hasCustomBg: Boolean = false) {
                                     .statusBarsPadding()
                                     .padding(horizontal = 16.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Image(
-                                        painter = painterResource(Res.drawable.app_icon),
-                                        contentDescription = "NovaClash",
-                                        modifier = Modifier.size(28.dp)
-                                    )
-                                    Text(
-                                        text = "NovaClash",
-                                        style = MiuixTheme.textStyles.title3.copy(fontWeight = FontWeight.Bold),
-                                        color = MiuixTheme.colorScheme.onSurface
-                                    )
-                                }
-                                Surface(
-                                    shape = CircleShape,
-                                    color = kernelStatusColor.copy(alpha = 0.14f)
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(7.dp)
-                                                .clip(CircleShape)
-                                                .background(kernelStatusColor)
-                                        )
-                                        Text(
-                                            text = kernelStatusText,
-                                            style = MiuixTheme.textStyles.footnote1.copy(fontWeight = FontWeight.Medium),
-                                            color = kernelStatusColor
-                                        )
-                                    }
-                                }
+                                Image(
+                                    painter = painterResource(Res.drawable.app_icon),
+                                    contentDescription = "NovaClash",
+                                    modifier = Modifier.size(28.dp)
+                                )
+                                Text(
+                                    text = "NovaClash",
+                                    style = MiuixTheme.textStyles.title3.copy(fontWeight = FontWeight.Bold),
+                                    color = MiuixTheme.colorScheme.onSurface
+                                )
                             }
                         }
                     } else {
@@ -424,14 +402,14 @@ private fun NovaClash(app: ClashStore, hasCustomBg: Boolean = false) {
                     }
                 },
                 bottomBar = {
-                    if (mobile) {
+                    if (mobile && !floatingGlassBar) {
                         val selectedTabIdx = mobileTabs.indexOfFirst { it.first == page }.coerceAtLeast(0)
                         AdaptiveNavigationBar(
                             items = navItems,
                             selectedIndex = selectedTabIdx,
                             onSelect = { idx -> selectPage(mobileTabs[idx].first) }
                         )
-                    } else if (!wide) {
+                    } else if (!mobile && !wide) {
                         NavigationBar {
                             pages.forEachIndexed { i, title ->
                                 NavigationBarItem(page == i, { selectPage(i) }, icons[i], title)
@@ -488,7 +466,14 @@ private fun NovaClash(app: ClashStore, hasCustomBg: Boolean = false) {
                                 Box(
                                     modifier = Modifier
                                         .align(Alignment.BottomEnd)
-                                        .padding(end = if (mobile) 20.dp else 24.dp, bottom = if (mobile) 16.dp else 24.dp)
+                                        .padding(
+                                            end = if (mobile) 20.dp else 24.dp,
+                                            bottom = when {
+                                                floatingGlassBar -> 104.dp
+                                                mobile -> 16.dp
+                                                else -> 24.dp
+                                            }
+                                        )
                                 ) {
                                     AdaptiveFab(
                                         onClick = { addMenuOpen = true },
@@ -572,7 +557,14 @@ private fun NovaClash(app: ClashStore, hasCustomBg: Boolean = false) {
                                 Box(
                                     modifier = Modifier
                                         .align(Alignment.BottomEnd)
-                                        .padding(end = if (mobile) 20.dp else 24.dp, bottom = if (mobile) 16.dp else 24.dp)
+                                        .padding(
+                                            end = if (mobile) 20.dp else 24.dp,
+                                            bottom = when {
+                                                floatingGlassBar -> 104.dp
+                                                mobile -> 16.dp
+                                                else -> 24.dp
+                                            }
+                                        )
                                 ) {
                                     AdaptiveFab(onClick = { app.importPluginFile() }) {
                                         Icon(
@@ -659,7 +651,12 @@ private fun NovaClash(app: ClashStore, hasCustomBg: Boolean = false) {
                                                 start = if (wide) 24.dp else 12.dp,
                                                 end = if (wide) 24.dp else 12.dp,
                                                 top = innerPadding.calculateTopPadding() + 8.dp,
-                                                bottom = if (targetSubpage == "插件") 88.dp else 32.dp
+                                                bottom = when {
+                                                    floatingGlassBar && targetSubpage == "插件" -> 172.dp
+                                                    floatingGlassBar -> 112.dp
+                                                    targetSubpage == "插件" -> 88.dp
+                                                    else -> 32.dp
+                                                }
                                             )
                                         ) {
                                             when (targetSubpage) {
@@ -673,7 +670,14 @@ private fun NovaClash(app: ClashStore, hasCustomBg: Boolean = false) {
                                         Box(
                                             modifier = Modifier
                                                 .align(Alignment.BottomEnd)
-                                                .padding(end = if (mobile) 20.dp else 24.dp, bottom = if (mobile) 16.dp else 24.dp)
+                                                .padding(
+                                                    end = if (mobile) 20.dp else 24.dp,
+                                                    bottom = when {
+                                                        floatingGlassBar -> 104.dp
+                                                        mobile -> 16.dp
+                                                        else -> 24.dp
+                                                    }
+                                                )
                                         ) {
                                             AdaptiveFab(onClick = { app.importPluginFile() }) {
                                                 Icon(
@@ -696,7 +700,12 @@ private fun NovaClash(app: ClashStore, hasCustomBg: Boolean = false) {
                                     start = if (wide) 24.dp else 12.dp,
                                     end = if (wide) 24.dp else 12.dp,
                                     top = 8.dp,
-                                    bottom = if (mobile && (targetPage == 2 || targetPage == 4)) 88.dp else 32.dp
+                                    bottom = when {
+                                        floatingGlassBar && (targetPage == 2 || targetPage == 4) -> 172.dp
+                                        floatingGlassBar -> 112.dp
+                                        mobile && (targetPage == 2 || targetPage == 4) -> 88.dp
+                                        else -> 32.dp
+                                    }
                                 )
                             ) {
                                 when (targetPage) {
@@ -712,6 +721,17 @@ private fun NovaClash(app: ClashStore, hasCustomBg: Boolean = false) {
                         }
                     }
                 }
+            }
+            if (floatingGlassBar) {
+                val selectedTabIdx = mobileTabs.indexOfFirst { it.first == page }.coerceAtLeast(0)
+                AdaptiveNavigationBar(
+                    items = navItems,
+                    selectedIndex = selectedTabIdx,
+                    onSelect = { idx -> selectPage(mobileTabs[idx].first) },
+                    backdropOverride = contentBackdrop,
+                    modifier = Modifier.align(Alignment.BottomCenter)
+                )
+            }
             }
         }
         AddUrlDialog(app, urlDialogOpen) { urlDialogOpen = false }

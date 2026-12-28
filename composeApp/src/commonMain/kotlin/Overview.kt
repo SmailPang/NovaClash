@@ -722,7 +722,7 @@ fun OverviewDashboard(app: ClashStore) {
                                     text = ipInfo.provider,
                                     style = MiuixTheme.textStyles.body1.copy(fontWeight = FontWeight.Medium),
                                     color = MiuixTheme.colorScheme.onSurfaceContainer,
-                                    maxLines = 2,
+                                    maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
@@ -954,11 +954,13 @@ fun OverviewDashboard(app: ClashStore) {
                     app = app,
                     modifier = Modifier.fillMaxWidth()
                 )
-                MemoryCard(
-                    app = app,
-                    active = active,
-                    modifier = Modifier.fillMaxWidth()
-                )
+                if (!mobile) {
+                    MemoryCard(
+                        app = app,
+                        active = active,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
                 ActivityMonitorCard(
                     app = app,
                     active = active,
