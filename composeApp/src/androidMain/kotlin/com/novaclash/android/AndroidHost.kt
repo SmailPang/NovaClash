@@ -666,10 +666,7 @@ object AndroidBackend {
                 val out = AndroidPluginRuntime.executeHook(
                     plugin = plugin,
                     hookName = "onRefresh",
-                    arg = buildJsonObject {
-                        put("accountId", existing.jText("pluginAccount"))
-                        put("name", existing.jText("name"))
-                    },
+                    arg = JsonPrimitive(existing.jText("pluginAccount")),
                     mixedPort = mixedPort
                 )
                 val yaml = out.jText("yaml")

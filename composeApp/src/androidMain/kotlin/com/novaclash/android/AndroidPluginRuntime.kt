@@ -233,10 +233,11 @@ object AndroidPluginRuntime {
     suspend fun executeHook(
         plugin: JsonObject,
         hookName: String,
-        arg: JsonObject,
+        arg: JsonElement,
         mixedPort: Int,
     ): JsonObject = withContext(Dispatchers.IO) {
         val pluginId = plugin.jText("id")
+        val manifestId = plugin.jText("manifestId")
         val entry = plugin.jText("entry").ifBlank { "main.js" }
         val scriptFile = File(pkgDir(pluginId), entry)
         require(scriptFile.exists()) { "插件脚本不存在：$entry" }
@@ -249,7 +250,7 @@ object AndroidPluginRuntime {
 
         val meta = buildJsonObject {
             put("pluginId", pluginId)
-            put("manifestId", plugin.jText("manifestId"))
+            put("manifestId", manifestId)
             put("version", plugin.jText("version"))
             put("mixedPort", mixedPort)
         }
@@ -257,6 +258,7 @@ object AndroidPluginRuntime {
         val bridge = NovaHostBridge(
             context = ctx(),
             pluginId = pluginId,
+            manifestId = manifestId,
             permissions = permissions,
             allowedHosts = allowedHosts,
             mixedPort = mixedPort,
@@ -301,6 +303,7 @@ object AndroidPluginRuntime {
     class NovaHostBridge(
         private val context: Context,
         private val pluginId: String,
+        private val manifestId: String,
         private val permissions: List<String>,
         private val allowedHosts: List<String>,
         private val mixedPort: Int,
@@ -621,11 +624,17 @@ object AndroidPluginRuntime {
 
         fun deviceId(): String {
             val p = context.getSharedPreferences(DEVICE_PREFS, Context.MODE_PRIVATE)
-            val existing = p.getString("device_id", null)
-            if (!existing.isNullOrBlank()) return existing
-            val created = UUID.randomUUID().toString()
-            p.edit().putString("device_id", created).apply()
-            return created
+            val seed = p.getString("device_seed", null)?.takeIf { it.isNotBlank() } ?: run {
+                val created = UUID.randomUUID().toString()
+                p.edit().putString("device_seed", created).apply()
+                created
+            }
+            val md = MessageDigest.getInstance("SHA-256")
+            md.update("NovaClash plugin device v1\n".toByteArray(StandardCharsets.UTF_8))
+            md.update(seed.trim().toByteArray(StandardCharsets.UTF_8))
+            md.update("\n".toByteArray(StandardCharsets.UTF_8))
+            md.update(manifestId.toByteArray(StandardCharsets.UTF_8))
+            return md.digest().joinToString("") { "%02x".format(it) }
         }
 
         fun log(msg: String) {

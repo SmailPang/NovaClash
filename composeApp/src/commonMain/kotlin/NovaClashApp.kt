@@ -382,7 +382,12 @@ private fun NovaClash(app: ClashStore, hasCustomBg: Boolean = false, bgBitmap: I
             val currentTabIdx = mobileTabs.indexOfFirst { it.first == page }.coerceAtLeast(0)
             LaunchedEffect(currentTabIdx, mobile) {
                 if (mobile && mobilePagerState.currentPage != currentTabIdx) {
-                    mobilePagerState.animateScrollToPage(currentTabIdx, animationSpec = PagerNavigationSpringSpec)
+                    val distance = kotlin.math.abs(mobilePagerState.currentPage - currentTabIdx)
+                    if (distance == 1) {
+                        mobilePagerState.animateScrollToPage(currentTabIdx, animationSpec = PagerNavigationSpringSpec)
+                    } else {
+                        mobilePagerState.scrollToPage(currentTabIdx)
+                    }
                 }
             }
             val mainContentScaffold: @Composable () -> Unit = {
@@ -564,9 +569,6 @@ private fun NovaClash(app: ClashStore, hasCustomBg: Boolean = false, bgBitmap: I
                         selectedIndex = selectedTabIdx,
                         onSelect = { idx ->
                             selectPage(mobileTabs[idx].first)
-                            pagerScope.launch {
-                                mobilePagerState.animateScrollToPage(idx, animationSpec = PagerNavigationSpringSpec)
-                            }
                         },
                         backdropOverride = contentBackdrop,
                         modifier = Modifier
