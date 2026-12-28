@@ -20,6 +20,24 @@ actual fun isMobile(): Boolean = false
 @androidx.compose.runtime.Composable
 actual fun PlatformBackHandler(enabled: Boolean, onBack: () -> Unit) {}
 
+@androidx.compose.runtime.Composable
+actual fun PlatformUltraNavigationBar(
+    items: List<Pair<String, androidx.compose.ui.graphics.vector.ImageVector>>,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit,
+    backdrop: top.yukonga.miuix.kmp.blur.Backdrop,
+    modifier: androidx.compose.ui.Modifier,
+) {}
+
+@androidx.compose.runtime.Composable
+actual fun PlatformSubpageHost(
+    backStack: List<String>,
+    onBack: () -> Unit,
+    content: @androidx.compose.runtime.Composable (String) -> Unit,
+) {
+    backStack.lastOrNull()?.let { content(it) }
+}
+
 @JsFun("() => window.__TAURI_INTERNALS__?.metadata?.currentWindow?.label || ''")
 private external fun currentWindowLabelJs(): String
 

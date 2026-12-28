@@ -16,7 +16,11 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
+import kotlinx.coroutines.launch
+import top.yukonga.miuix.kmp.utils.PagerNavigationSpringSpec
 import androidx.compose.foundation.text.input.OutputTransformation
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.rememberTextFieldState
@@ -160,7 +164,7 @@ private fun RailMenuItem(
 ) {
     val glassLevel = LocalGlassLevel.current
     val selectedColor = when (glassLevel) {
-        GlassLevel.Standard -> MiuixTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.85f)
+        GlassLevel.Standard, GlassLevel.Ultra -> MiuixTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.85f)
         GlassLevel.Off -> MiuixTheme.colorScheme.surfaceContainerHigh
     }
     Card(
@@ -343,37 +347,50 @@ private fun NovaClash(app: ClashStore, hasCustomBg: Boolean = false) {
             }
             val transparentSurface = hasCustomBg
             val onSettingsSubpage = page == 5 && settingsStack.isNotEmpty()
-            val floatingGlassBar = mobile && LocalGlassLevel.current == GlassLevel.Standard
+            val floatingGlassBar = mobile && LocalGlassLevel.current != GlassLevel.Off
             val contentBackdrop = rememberLayerBackdrop()
-            Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
-            Scaffold(
+            val pagerScope = rememberCoroutineScope()
+            val mobilePagerState = rememberPagerState(initialPage = 0, pageCount = { mobileTabs.size })
+            val mainTabListStates = remember { List(mobileTabs.size) { androidx.compose.foundation.lazy.LazyListState() } }
+            val currentTabIdx = mobileTabs.indexOfFirst { it.first == page }.coerceAtLeast(0)
+            LaunchedEffect(currentTabIdx, mobile) {
+                if (mobile && mobilePagerState.currentPage != currentTabIdx) {
+                    mobilePagerState.animateScrollToPage(currentTabIdx, animationSpec = PagerNavigationSpringSpec)
+                }
+            }
+            val mainContentScaffold: @Composable () -> Unit = {
+            Box(modifier = Modifier.fillMaxSize()) {
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .then(if (floatingGlassBar) Modifier.layerBackdrop(contentBackdrop) else Modifier),
+                    .then(if (floatingGlassBar) Modifier.layerBackdrop(contentBackdrop) else Modifier)
+                    .background(if (transparentSurface) Color.Transparent else MiuixTheme.colorScheme.surface)
+            ) {
+            Scaffold(
+                modifier = Modifier.fillMaxSize(),
                 containerColor = if (transparentSurface) Color.Transparent else MiuixTheme.colorScheme.surface,
                 contentWindowInsets = if (mobile) WindowInsets(0, 0, 0, 0) else WindowInsets.systemBars,
                 topBar = {
                     if (mobile) {
                         if (!onSettingsSubpage) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .statusBarsPadding()
-                                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Image(
-                                    painter = painterResource(Res.drawable.app_icon),
-                                    contentDescription = "NovaClash",
-                                    modifier = Modifier.size(28.dp)
-                                )
-                                Text(
-                                    text = "NovaClash",
-                                    style = MiuixTheme.textStyles.title3.copy(fontWeight = FontWeight.Bold),
-                                    color = MiuixTheme.colorScheme.onSurface
-                                )
-                            }
+                            val clearBand = remember { Brush.verticalGradient(listOf(Color.Transparent, Color.Transparent)) }
+                            val activeScrolled = mainTabListStates.getOrNull(currentTabIdx)?.canScrollBackward == true
+                            GlassTopAppBar(
+                                title = "NovaClash",
+                                expandable = false,
+                                progressiveBlur = false,
+                                defaultWindowInsetsPadding = true,
+                                backdrop = if (transparentSurface) rootBackdrop else contentBackdrop,
+                                isContentScrolled = activeScrolled,
+                                bandBrush = if (transparentSurface) clearBand else GlassTopAppBarDefaults.bandBrush(MiuixTheme.colorScheme.surface),
+                                navigationIcon = {
+                                    Image(
+                                        painter = painterResource(Res.drawable.app_icon),
+                                        contentDescription = "NovaClash",
+                                        modifier = Modifier.padding(start = 14.dp, end = 6.dp).size(28.dp)
+                                    )
+                                }
+                            )
                         }
                     } else {
                         val dragMod = if (!app.desktop) Modifier else Modifier.pointerInput(Unit) {
@@ -418,6 +435,140 @@ private fun NovaClash(app: ClashStore, hasCustomBg: Boolean = false) {
                     }
                 }
             ) { padding ->
+                if (mobile && !onSettingsSubpage) {
+                    HorizontalPager(
+                        state = mobilePagerState,
+                        userScrollEnabled = false,
+                        modifier = Modifier.fillMaxSize()
+                    ) { tabIdx ->
+                        val targetPage = mobileTabs[tabIdx].first
+                        val tabListState = mainTabListStates[tabIdx]
+                        val emptyText = when {
+                            targetPage == 1 && app.state.groups.isEmpty() -> "暂无代理节点"
+                            targetPage == 2 && app.state.profiles.isEmpty() -> "还没添加配置呢，先添加一个吧"
+                            else -> null
+                        }
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            if (emptyText != null) {
+                                Text(
+                                    text = emptyText,
+                                    style = MiuixTheme.textStyles.body1,
+                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                    modifier = Modifier.align(Alignment.Center)
+                                )
+                            } else {
+                                LazyColumn(
+                                    state = tabListState,
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentPadding = PaddingValues(
+                                        start = 12.dp,
+                                        end = 12.dp,
+                                        top = padding.calculateTopPadding() + 8.dp,
+                                        bottom = when {
+                                            floatingGlassBar && targetPage == 2 -> 172.dp
+                                            floatingGlassBar -> 112.dp
+                                            targetPage == 2 -> padding.calculateBottomPadding() + 88.dp
+                                            else -> padding.calculateBottomPadding() + 24.dp
+                                        }
+                                    )
+                                ) {
+                                    when (targetPage) {
+                                        0 -> item { OverviewDashboard(app) }
+                                        1 -> item { ProxyPage(app) }
+                                        2 -> item { Profiles(app) }
+                                        5 -> item { SettingsPage(app, null) { settingsStack = settingsStack + it } }
+                                    }
+                                }
+                            }
+                            if (targetPage == 2) {
+                                var addFabBounds by remember { mutableStateOf(Rect.Zero) }
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .padding(
+                                            end = 20.dp,
+                                            bottom = if (floatingGlassBar) 104.dp else padding.calculateBottomPadding() + 16.dp
+                                        )
+                                ) {
+                                    AdaptiveFab(
+                                        onClick = { addMenuOpen = true },
+                                        modifier = Modifier.onGloballyPositioned { addFabBounds = it.boundsInWindow() }
+                                    ) {
+                                        Icon(
+                                            imageVector = symbols.Add.toImageVector(),
+                                            contentDescription = "添加配置",
+                                            tint = MiuixTheme.colorScheme.onPrimary
+                                        )
+                                    }
+                                    val pluginSources = app.state.plugins.filter {
+                                        it.flag("enabled") && it["profileSource"] is JsonObject
+                                    }
+                                    val addEntries = remember(pluginSources) {
+                                        val addItems = buildList {
+                                            add(
+                                                DropdownItem(
+                                                    text = "链接",
+                                                    summary = "填写订阅 URL 地址",
+                                                    icon = { m -> Icon(symbols.Link.toImageVector(), null, m.size(20.dp)) },
+                                                    onClick = {
+                                                        addMenuOpen = false
+                                                        urlDialogOpen = true
+                                                    }
+                                                )
+                                            )
+                                            add(
+                                                DropdownItem(
+                                                    text = "文件",
+                                                    summary = "从本地导入 YAML 配置",
+                                                    icon = { m -> Icon(symbols.Folder.toImageVector(), null, m.size(20.dp)) },
+                                                    onClick = {
+                                                        addMenuOpen = false
+                                                        app.localFile()
+                                                    }
+                                                )
+                                            )
+                                            if (pluginSources.isNotEmpty()) {
+                                                add(
+                                                    DropdownItem(
+                                                        text = "插件导入",
+                                                        summary = "通过已安装插件登录或导入",
+                                                        icon = { m -> Icon(symbols.Widget.toImageVector(), null, m.size(20.dp)) },
+                                                        children = pluginSources.map { plugin ->
+                                                            val src = plugin["profileSource"].record()
+                                                            DropdownItem(
+                                                                text = src.text("menuTitle").ifBlank { plugin.text("name") },
+                                                                summary = src.text("menuSummary").ifBlank { null },
+                                                                icon = { m -> Icon(symbols.Widget.toImageVector(), null, m.size(18.dp)) },
+                                                                onClick = {
+                                                                    addMenuOpen = false
+                                                                    if (src.rows("fields").isEmpty()) {
+                                                                        val label = "正在通过 ${src.text("menuTitle").ifBlank { plugin.text("name") }} 导入订阅…"
+                                                                        app.pluginLogin(plugin.text("id"), emptyObject, label = label) {}
+                                                                    } else {
+                                                                        activeLoginPlugin = plugin
+                                                                    }
+                                                                }
+                                                            )
+                                                        }
+                                                    )
+                                                )
+                                            }
+                                        }
+                                        listOf(DropdownEntry(items = addItems))
+                                    }
+                                    AdaptiveCascadingListPopup(
+                                        show = addMenuOpen,
+                                        alignment = PopupPositionProvider.Align.TopEnd,
+                                        anchorBounds = addFabBounds,
+                                        secondary = true,
+                                        onDismissRequest = { addMenuOpen = false },
+                                        entries = addEntries
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } else {
                 AnimatedContent(
                     targetState = page to settingsStack,
                     transitionSpec = {
@@ -721,17 +872,133 @@ private fun NovaClash(app: ClashStore, hasCustomBg: Boolean = false) {
                         }
                     }
                 }
+                }
+            }
             }
             if (floatingGlassBar) {
                 val selectedTabIdx = mobileTabs.indexOfFirst { it.first == page }.coerceAtLeast(0)
                 AdaptiveNavigationBar(
                     items = navItems,
                     selectedIndex = selectedTabIdx,
-                    onSelect = { idx -> selectPage(mobileTabs[idx].first) },
+                    onSelect = { idx ->
+                        selectPage(mobileTabs[idx].first)
+                        pagerScope.launch {
+                            mobilePagerState.animateScrollToPage(idx, animationSpec = PagerNavigationSpringSpec)
+                        }
+                    },
                     backdropOverride = contentBackdrop,
                     modifier = Modifier.align(Alignment.BottomCenter)
                 )
             }
+            }
+            }
+            Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                if (mobile) {
+                    val navStack = remember(settingsStack) { listOf("__root__") + settingsStack }
+                    PlatformSubpageHost(
+                        backStack = navStack,
+                        onBack = {
+                            if (settingsStack.isNotEmpty()) {
+                                settingsStack = settingsStack.dropLast(1)
+                            }
+                        }
+                    ) { route ->
+                        if (route == "__root__") {
+                            mainContentScaffold()
+                        } else {
+                            val subBackdrop = rememberLayerBackdrop()
+                            val listState = rememberLazyListState()
+                            val clearBand = remember { Brush.verticalGradient(listOf(Color.Transparent, Color.Transparent)) }
+                            Scaffold(
+                                modifier = Modifier.fillMaxSize(),
+                                containerColor = if (transparentSurface) Color.Transparent else MiuixTheme.colorScheme.surface,
+                                contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                                topBar = {
+                                    GlassTopAppBar(
+                                        title = route,
+                                        expandable = false,
+                                        progressiveBlur = false,
+                                        defaultWindowInsetsPadding = true,
+                                        backdrop = if (transparentSurface) rootBackdrop else subBackdrop,
+                                        isContentScrolled = listState.canScrollBackward,
+                                        bandBrush = if (transparentSurface) clearBand else GlassTopAppBarDefaults.bandBrush(MiuixTheme.colorScheme.surface),
+                                        navigationIcon = {
+                                            GlassIconButton(onClick = { settingsStack = settingsStack.dropLast(1) }) {
+                                                Icon(
+                                                    imageVector = symbols.Back.toImageVector(),
+                                                    contentDescription = "返回",
+                                                    tint = MiuixTheme.colorScheme.onSurface
+                                                )
+                                            }
+                                        }
+                                    )
+                                }
+                            ) { innerPadding ->
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .then(
+                                            if (transparentSurface) Modifier
+                                            else Modifier
+                                                .layerBackdrop(subBackdrop)
+                                                .background(MiuixTheme.colorScheme.surface)
+                                        )
+                                ) {
+                                    var subRuleQuery by remember { mutableStateOf("") }
+                                    if (route == "规则" && app.state.rules.isEmpty()) {
+                                        Text(
+                                            text = "暂无分流规则",
+                                            style = MiuixTheme.textStyles.body1,
+                                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                            modifier = Modifier.align(Alignment.Center)
+                                        )
+                                    } else if (route == "插件" && app.state.plugins.isEmpty()) {
+                                        Text(
+                                            text = "暂无已安装插件",
+                                            style = MiuixTheme.textStyles.body1,
+                                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                            modifier = Modifier.align(Alignment.Center)
+                                        )
+                                    } else {
+                                        LazyColumn(
+                                            state = listState,
+                                            modifier = Modifier.fillMaxSize(),
+                                            contentPadding = PaddingValues(
+                                                start = 12.dp,
+                                                end = 12.dp,
+                                                top = innerPadding.calculateTopPadding() + 8.dp,
+                                                bottom = if (route == "插件") 88.dp else 32.dp
+                                            )
+                                        ) {
+                                            when (route) {
+                                                "规则" -> ruleList(app, subRuleQuery) { subRuleQuery = it }
+                                                "插件" -> item { PluginsPage(app) }
+                                                else -> item { SettingsPage(app, route) { settingsStack = settingsStack + it } }
+                                            }
+                                        }
+                                    }
+                                    if (route == "插件") {
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.BottomEnd)
+                                                .padding(end = 20.dp, bottom = 24.dp)
+                                        ) {
+                                            AdaptiveFab(onClick = { app.importPluginFile() }) {
+                                                Icon(
+                                                    imageVector = symbols.Add.toImageVector(),
+                                                    contentDescription = "导入插件",
+                                                    tint = MiuixTheme.colorScheme.onPrimary
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    mainContentScaffold()
+                }
             }
         }
         AddUrlDialog(app, urlDialogOpen) { urlDialogOpen = false }

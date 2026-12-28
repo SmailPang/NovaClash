@@ -22,9 +22,10 @@ import top.yukonga.miuix.kmp.theme.Colors
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.window.WindowCascadingListPopup
 
-enum class GlassLevel { Off, Standard }
+enum class GlassLevel { Off, Standard, Ultra }
 
 fun resolveGlassLevel(value: String): GlassLevel = when (value) {
+    "极致" -> if (isMobile()) GlassLevel.Ultra else GlassLevel.Standard
     "标准" -> GlassLevel.Standard
     else -> GlassLevel.Off
 }
@@ -175,7 +176,7 @@ fun AdaptiveCard(
                 }
             }
         }
-        GlassLevel.Standard -> {
+        GlassLevel.Standard, GlassLevel.Ultra -> {
             val alpha = if (hasCustomBg) cardOpacity else 0.90f
             if (hasCustomBg && cardBlur > 0.5f && backdrop != null) {
                 val shape = remember(cornerRadius) { GlassShape(cornerRadius) }
@@ -368,7 +369,15 @@ fun AdaptiveNavigationBar(
     val hasCustomBg = LocalHasCustomBg.current
     val cardOpacity = LocalCardOpacity.current
     val activeColor = MiuixTheme.colorScheme.primary
-    if (level == GlassLevel.Standard && backdrop != null) {
+    if (level == GlassLevel.Ultra && isMobile() && backdrop != null) {
+        PlatformUltraNavigationBar(
+            items = items,
+            selectedIndex = selectedIndex,
+            onSelect = onSelect,
+            backdrop = backdrop,
+            modifier = modifier
+        )
+    } else if (level != GlassLevel.Off && backdrop != null) {
         val glassItems = remember(items) {
             items.map { (label, icon) ->
                 GlassNavigationItem(icon = icon, label = label)

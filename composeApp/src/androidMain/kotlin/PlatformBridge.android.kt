@@ -5,12 +5,37 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.util.Base64
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.remember
+import top.yukonga.miuix.kmp.nav.core.NavKey
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
+import com.novaclash.android.liquid.FloatingBottomBar
+import com.novaclash.android.liquid.FloatingBottomBarItem
+import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.blur.Backdrop
+import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
+import top.yukonga.miuix.kmp.nav.core.NavDisplay
+import top.yukonga.miuix.kmp.nav.core.NavDisplayEffects
+import top.yukonga.miuix.kmp.nav.core.rememberNavSystemCornerRadius
 import com.novaclash.android.AndroidBackend
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -45,6 +70,83 @@ actual fun PlatformBackHandler(enabled: Boolean, onBack: () -> Unit) {
         isBackEnabled = enabled,
         onBackCompleted = onBack,
     )
+}
+
+@Composable
+actual fun PlatformUltraNavigationBar(
+    items: List<Pair<String, ImageVector>>,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit,
+    backdrop: Backdrop,
+    modifier: Modifier,
+) {
+    val bottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        .let { inset -> if (inset != 0.dp) 8.dp + inset else 24.dp }
+    FloatingBottomBar(
+        modifier = modifier
+            .pointerInput(Unit) { detectTapGestures { } }
+            .padding(start = 24.dp, end = 24.dp, bottom = bottomPadding),
+        selectedIndex = selectedIndex,
+        onSelected = onSelect,
+        backdrop = backdrop,
+        tabsCount = items.size,
+        isBlurEnabled = isRuntimeShaderSupported(),
+    ) { activateTab ->
+        items.forEachIndexed { index, (label, icon) ->
+            FloatingBottomBarItem(
+                selected = selectedIndex == index,
+                onClick = { activateTab(index) },
+                modifier = Modifier.defaultMinSize(minWidth = 72.dp),
+            ) {
+                Icon(imageVector = icon, contentDescription = label)
+                Text(
+                    text = label,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+private data class SubpageNavKey(val route: String) : NavKey
+
+@Composable
+actual fun PlatformSubpageHost(
+    backStack: List<String>,
+    onBack: () -> Unit,
+    content: @Composable (String) -> Unit,
+) {
+    val navBackStack = remember {
+        mutableStateListOf<NavKey>().apply {
+            backStack.forEach { add(SubpageNavKey(it)) }
+        }
+    }
+    LaunchedEffect(backStack) {
+        val target = backStack.map { SubpageNavKey(it) }
+        if (navBackStack.toList() != target) {
+            while (navBackStack.size > target.size) {
+                navBackStack.removeAt(navBackStack.lastIndex)
+            }
+            for (i in target.indices) {
+                if (i < navBackStack.size) {
+                    if (navBackStack[i] != target[i]) navBackStack[i] = target[i]
+                } else {
+                    navBackStack.add(target[i])
+                }
+            }
+        }
+    }
+    NavDisplay(
+        backStack = navBackStack,
+        effects = NavDisplayEffects(cornerClipRadius = rememberNavSystemCornerRadius()),
+        onBack = onBack,
+    ) {
+        entry<SubpageNavKey> { key ->
+            content(key.route)
+        }
+    }
 }
 
 actual fun isDesktop(): Boolean = true

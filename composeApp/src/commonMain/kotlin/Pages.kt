@@ -437,7 +437,7 @@ private fun sections(page: String?, settings: JsonObject): List<Section> = when 
             Choice("themeColor", "主题色", listOf("默认", "蓝色", "绿色", "紫色", "橙色"))),
         Section("动效与材质",
             Choice("tabAnimation", "页面动画", listOf("淡入", "滑动", "无"), default = "淡入"),
-            Choice("liquidGlass", "液态玻璃", listOf("无", "标准"))))
+            Choice("liquidGlass", "液态玻璃", if (isMobile()) listOf("无", "标准", "极致") else listOf("无", "标准"))))
     "备份与恢复" -> listOf(
         Section("远程账户",
             Input("webdavUrl", "WebDAV 地址", "请填写不含登录信息的 HTTPS 地址"),

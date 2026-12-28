@@ -1,12 +1,29 @@
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import top.yukonga.miuix.kmp.blur.Backdrop
 
 expect fun isDesktop(): Boolean
 expect fun isMobile(): Boolean
 @Composable
 expect fun PlatformBackHandler(enabled: Boolean, onBack: () -> Unit)
+@Composable
+expect fun PlatformUltraNavigationBar(
+    items: List<Pair<String, ImageVector>>,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit,
+    backdrop: Backdrop,
+    modifier: Modifier = Modifier,
+)
+@Composable
+expect fun PlatformSubpageHost(
+    backStack: List<String>,
+    onBack: () -> Unit,
+    content: @Composable (String) -> Unit,
+)
 expect fun currentWindowLabel(): String
 expect suspend fun invoke(cmd: String, args: JsonObject = emptyObject): JsonElement
 
