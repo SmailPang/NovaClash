@@ -304,7 +304,7 @@ object AndroidBackend {
         doc["ipv6"] = ipv6
         doc["external-controller"] = "$CONTROLLER_HOST:$CONTROLLER_PORT"
         doc["secret"] = ""
-        doc["geodata-mode"] = true
+        doc["geodata-mode"] = false
         doc["find-process-mode"] = "off"
 
         if (!doc.containsKey("proxies")) {
