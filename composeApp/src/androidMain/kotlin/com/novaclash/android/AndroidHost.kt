@@ -217,8 +217,20 @@ object AndroidBackend {
         JsonObject(defaults + stored)
     }
 
+    private val configWriteLock = Any()
+
+    private fun writeTextAtomic(dest: File, content: String) = synchronized(configWriteLock) {
+        dest.parentFile?.mkdirs()
+        val tmp = File(dest.parentFile, "${dest.name}.${UUID.randomUUID()}.tmp")
+        tmp.writeText(content, StandardCharsets.UTF_8)
+        if (!tmp.renameTo(dest)) {
+            tmp.copyTo(dest, overwrite = true)
+            tmp.delete()
+        }
+    }
+
     private fun saveSettings(updated: JsonObject) = synchronized(settingsLock) {
-        settingsFile().writeText(updated.toString(), StandardCharsets.UTF_8)
+        writeTextAtomic(settingsFile(), updated.toString())
     }
 
     private fun loadSubsIndex(): JsonObject = synchronized(subsLock) {
@@ -240,7 +252,7 @@ object AndroidBackend {
     }
 
     private fun saveSubsIndex(index: JsonObject) = synchronized(subsLock) {
-        subsIndexFile().writeText(index.toString(), StandardCharsets.UTF_8)
+        writeTextAtomic(subsIndexFile(), index.toString())
     }
 
     private fun activeSubId(): String = loadSubsIndex().jText("active")
@@ -374,7 +386,7 @@ object AndroidBackend {
         }
 
         val outFile = File(mihomoDir(), "runtime-config.yaml")
-        outFile.writeText(newDumperYaml().dump(doc), StandardCharsets.UTF_8)
+        writeTextAtomic(outFile, newDumperYaml().dump(doc))
         return outFile
     }
 
@@ -404,7 +416,7 @@ object AndroidBackend {
         tunMap["dns-hijack"] = listOf("any:53", "tcp://any:53")
         tunMap["file-descriptor"] = tunFd
         doc["tun"] = tunMap
-        file.writeText(newDumperYaml().dump(doc), StandardCharsets.UTF_8)
+        writeTextAtomic(file, newDumperYaml().dump(doc))
         return file
     }
 
@@ -466,7 +478,7 @@ object AndroidBackend {
                 }
             }
         }
-        waitForControllerReady(timeoutMs = 3000L)
+        waitForControllerReady(timeoutMs = 8000L)
     }
 
     private suspend fun waitForControllerReady(timeoutMs: Long): Boolean {
@@ -637,7 +649,7 @@ object AndroidBackend {
                         }
                         res.getOrThrow()
                         vpnStartedAtMs = System.currentTimeMillis()
-                        waitForControllerReady(timeoutMs = 3000L)
+                        waitForControllerReady(timeoutMs = 8000L)
                     }
                 } else {
                     val bin = mihomoBinary()
@@ -1093,7 +1105,7 @@ object AndroidBackend {
     ): JsonObject {
         val parsed = previewProfileInternal(id, name, url, rawBody)
         val decodedBody = unwrapBase64IfNeeded(rawBody).trim().removePrefix("\uFEFF")
-        subYamlFile(id).writeText(decodedBody, StandardCharsets.UTF_8)
+        writeTextAtomic(subYamlFile(id), decodedBody)
 
         val userInfo = parseSubscriptionUserInfo(userInfoHeader)
         val resolvedPluginId = pluginId ?: existing?.jText("pluginId")?.ifBlank { null }
