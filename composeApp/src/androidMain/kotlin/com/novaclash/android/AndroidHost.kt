@@ -293,6 +293,10 @@ object AndroidBackend {
         val ipv6 = settings.jFlag("ipv6")
         val allowLan = settings.jFlag("allowLan")
 
+        doc.remove("port")
+        doc.remove("socks-port")
+        doc.remove("redir-port")
+        doc.remove("tproxy-port")
         doc["mixed-port"] = mixedPort
         doc["allow-lan"] = allowLan
         doc["mode"] = mode
@@ -339,6 +343,8 @@ object AndroidBackend {
         if (forVpn) {
             if (dnsMap["enhanced-mode"] == null) dnsMap["enhanced-mode"] = "fake-ip"
             if (dnsMap["fake-ip-range"] == null) dnsMap["fake-ip-range"] = "198.18.0.1/16"
+        } else {
+            dnsMap.remove("listen")
         }
         doc["dns"] = dnsMap
 

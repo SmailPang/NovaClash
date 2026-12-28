@@ -266,12 +266,12 @@ object AndroidPluginRuntime {
 
         val rhino = RhinoContext.enter()
         try {
-            rhino.optimizationLevel = -1
+            rhino.isInterpretedMode = true
             rhino.languageVersion = RhinoContext.VERSION_ES6
             val scope = rhino.initStandardObjects()
             ScriptableObject.putProperty(scope, "__novaHost", RhinoContext.javaToJS(bridge, scope))
             rhino.evaluateString(scope, NOVA_SHIM_JS, "nova-sdk-shim.js", 1, null)
-            rhino.evaluateString(scope, script, entry, 1, null)
+            rhino.evaluateString(scope, rewriteConstForRhino(script), entry, 1, null)
 
             ScriptableObject.putProperty(scope, "__hookArgJson", arg.toString())
             ScriptableObject.putProperty(scope, "__hookMetaJson", meta.toString())
@@ -674,6 +674,80 @@ object AndroidPluginRuntime {
             for ((k, v) in elem) map[k] = jsonElementToAny(v)
             map
         }
+    }
+
+    /**
+     * Rhino 1.7/1.8 hoists `const` declarations to function scope as immutable slots,
+     * causing `const x = arr[i]` inside loops to freeze on iteration 0.
+     * Rewrites standalone `const` keywords (outside strings/comments/property names) to `var`.
+     */
+    private fun rewriteConstForRhino(src: String): String {
+        val n = src.length
+        val sb = StringBuilder(n)
+        var i = 0
+        fun isIdentStart(c: Char) = c == '_' || c == '$' || c.isLetter()
+        fun isIdentPart(c: Char) = isIdentStart(c) || c.isDigit()
+        while (i < n) {
+            val c = src[i]
+            when {
+                c == '/' && i + 1 < n && src[i + 1] == '/' -> {
+                    val start = i
+                    i += 2
+                    while (i < n && src[i] != '\n') i++
+                    sb.append(src, start, i)
+                }
+                c == '/' && i + 1 < n && src[i + 1] == '*' -> {
+                    val start = i
+                    i += 2
+                    while (i + 1 < n && !(src[i] == '*' && src[i + 1] == '/')) i++
+                    i = (i + 2).coerceAtMost(n)
+                    sb.append(src, start, i)
+                }
+                c == '\'' || c == '"' || c == '`' -> {
+                    val quote = c
+                    val start = i
+                    i++
+                    while (i < n) {
+                        val ch = src[i]
+                        if (ch == '\\') {
+                            i = (i + 2).coerceAtMost(n)
+                        } else if (ch == quote) {
+                            i++
+                            break
+                        } else {
+                            i++
+                        }
+                    }
+                    sb.append(src, start, i)
+                }
+                isIdentStart(c) -> {
+                    val start = i
+                    i++
+                    while (i < n && isIdentPart(src[i])) i++
+                    val word = src.substring(start, i)
+                    if (word == "const") {
+                        var prev = start - 1
+                        while (prev >= 0 && src[prev].isWhitespace()) prev--
+                        var next = i
+                        while (next < n && src[next].isWhitespace()) next++
+                        val isPropAccess = prev >= 0 && src[prev] == '.'
+                        val isPropKey = next < n && src[next] == ':'
+                        if (!isPropAccess && !isPropKey) {
+                            sb.append("var")
+                        } else {
+                            sb.append(word)
+                        }
+                    } else {
+                        sb.append(word)
+                    }
+                }
+                else -> {
+                    sb.append(c)
+                    i++
+                }
+            }
+        }
+        return sb.toString()
     }
 
     private fun JsonObject.jText(key: String): String =

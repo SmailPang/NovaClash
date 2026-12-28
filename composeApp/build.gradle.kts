@@ -37,7 +37,7 @@ kotlin {
         androidMain.dependencies {
             implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
             implementation("org.yaml:snakeyaml:2.3")
-            implementation("org.mozilla:rhino:1.7.15")
+            implementation("org.mozilla:rhino:1.8.0")
             implementation("androidx.navigationevent:navigationevent-compose:1.2.0")
             implementation("top.yukonga.miuix.kmp:miuix-nav:0.9.5-rc06")
         }
