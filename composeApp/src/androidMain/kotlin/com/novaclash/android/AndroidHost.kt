@@ -351,10 +351,14 @@ object AndroidBackend {
         if (forVpn) {
             val tunMap = LinkedHashMap<String, Any?>()
             tunMap["enable"] = true
+            tunMap["device"] = "utun"
             tunMap["stack"] = "gvisor"
+            tunMap["mtu"] = 9000
+            tunMap["inet4-address"] = listOf("172.19.0.1/30")
+            tunMap["inet6-address"] = listOf("fdfe:dcba:9876::1/126")
             tunMap["auto-route"] = false
             tunMap["auto-detect-interface"] = false
-            tunMap["dns-hijack"] = listOf("any:53")
+            tunMap["dns-hijack"] = listOf("any:53", "tcp://any:53")
             if (tunFd != null && tunFd >= 0) {
                 tunMap["file-descriptor"] = tunFd
             }
@@ -384,10 +388,14 @@ object AndroidBackend {
             }
         }
         tunMap["enable"] = true
+        tunMap["device"] = "utun"
         tunMap["stack"] = "gvisor"
+        tunMap["mtu"] = 9000
+        tunMap["inet4-address"] = listOf("172.19.0.1/30")
+        tunMap["inet6-address"] = listOf("fdfe:dcba:9876::1/126")
         tunMap["auto-route"] = false
         tunMap["auto-detect-interface"] = false
-        tunMap["dns-hijack"] = listOf("any:53")
+        tunMap["dns-hijack"] = listOf("any:53", "tcp://any:53")
         tunMap["file-descriptor"] = tunFd
         doc["tun"] = tunMap
         file.writeText(newDumperYaml().dump(doc), StandardCharsets.UTF_8)

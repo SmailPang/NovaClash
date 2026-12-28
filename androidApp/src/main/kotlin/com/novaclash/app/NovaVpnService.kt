@@ -97,6 +97,12 @@ class NovaVpnService : VpnService() {
                 .addRoute("0.0.0.0", 0)
                 .addDnsServer("172.19.0.2")
 
+            runCatching {
+                builder.addAddress("fdfe:dcba:9876::1", 126)
+                builder.addRoute("::", 0)
+                builder.addDnsServer("fdfe:dcba:9876::2")
+            }
+
             runCatching { builder.addDisallowedApplication(packageName) }
 
             val pfd = builder.establish() ?: error("无法建立系统 VPN 隧道")
