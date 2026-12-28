@@ -12,6 +12,9 @@ import androidx.compose.ui.text.platform.Font
 import androidx.compose.ui.text.platform.WebUnresolvedSymbolsRegistry
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -22,6 +25,7 @@ class OnDemandWebFontManager(
     private val resolver: FontFamily.Resolver,
     private val scope: CoroutineScope,
     private val onLatinFamilyLoaded: ((FontFamily) -> Unit)? = null,
+    private val onInitialFontsReady: (() -> Unit)? = null,
 ) : UnresolvedSymbolsRegistry.Listener,
     AutoCloseable {
 
@@ -34,39 +38,70 @@ class OnDemandWebFontManager(
 
     init {
         scope.launch {
-            if (cssUrl.isBlank()) return@launch
-            val css = fetchTextOrNull(cssUrl)
-            if (css != null) {
-                val parsed = parseCssFontFaces(css, baseUrl = cssUrl)
-                decls = parsed
-                preloadLatinSubsets()
-                if (pendingCodepoints.isNotEmpty()) {
-                    val batch = pendingCodepoints.toSet()
-                    pendingCodepoints.clear()
-                    handleUnresolved(batch)
+            try {
+                if (cssUrl.isBlank()) {
+                    preloadLatinSubset()
+                    return@launch
                 }
-            } else {
-                consoleWarn("[webfont] Failed to fetch font CSS: $cssUrl")
+                val css = fetchTextOrNull(cssUrl)
+                if (css != null) {
+                    val parsed = parseCssFontFaces(css, baseUrl = cssUrl)
+                    decls = parsed
+                    preloadLocalSubsets(parsed)
+                    if (pendingCodepoints.isNotEmpty()) {
+                        val batch = pendingCodepoints.toSet()
+                        pendingCodepoints.clear()
+                        handleUnresolved(batch)
+                    }
+                } else {
+                    consoleWarn("[webfont] Failed to fetch font CSS: $cssUrl")
+                    preloadLatinSubset()
+                }
+            } finally {
+                WebUnresolvedSymbolsRegistry.onNewFontInstalled()
+                onInitialFontsReady?.invoke()
             }
         }
     }
 
-    private fun preloadLatinSubsets() {
-        scope.launch {
-            val bytes = fetchBytesOrNull("misans_latin.woff2")
-            if (bytes != null) {
-                val family = createVariableFontFamily(
-                    url = "misans-latin",
-                    bytes = bytes,
-                    style = androidx.compose.ui.text.font.FontStyle.Normal,
-                )
-                if (family != null) {
-                    preloadFont(family, "misans_latin.woff2")
-                    onLatinFamilyLoaded?.invoke(family)
-                    WebUnresolvedSymbolsRegistry.onNewFontInstalled()
-                }
-            }
+    private suspend fun preloadLatinSubset() {
+        val bytes = fetchBytesOrNull("misans_latin.woff2") ?: return
+        val family = createVariableFontFamily(
+            url = "misans-latin",
+            bytes = bytes,
+            style = androidx.compose.ui.text.font.FontStyle.Normal,
+        ) ?: return
+        preloadFont(family, "misans_latin.woff2")
+        onLatinFamilyLoaded?.invoke(family)
+    }
+
+    private suspend fun preloadLocalSubsets(parsed: List<FontFaceDecl>) = coroutineScope {
+        val localDecls = parsed.filter { decl ->
+            val u = decl.url
+            !u.startsWith("http://", ignoreCase = true) && !u.startsWith("https://", ignoreCase = true)
         }
+        val jobs = mutableListOf(async { preloadLatinSubset() })
+        for (decl in localDecls) {
+            if (decl.url in downloadedUrls || decl.url in inFlightUrls) continue
+            inFlightUrls.add(decl.url)
+            jobs.add(async {
+                val bytes = fetchBytesOrNull(decl.url)
+                inFlightUrls.remove(decl.url)
+                if (bytes != null) {
+                    downloadedUrls.add(decl.url)
+                    val family = createVariableFontFamily(decl.url, bytes, decl.style)
+                    if (family != null) {
+                        preloadFont(family, decl.url)
+                    } else {
+                        failedUrls.add(decl.url)
+                    }
+                } else {
+                    failedUrls.add(decl.url)
+                }
+                Unit
+            })
+        }
+        jobs.awaitAll()
     }
 
     override fun onUnresolvedCodepoints(codepoints: Set<Int>) {
@@ -141,8 +176,9 @@ fun installOnDemandWebFonts(
     resolver: FontFamily.Resolver,
     scope: CoroutineScope,
     onLatinFamilyLoaded: ((FontFamily) -> Unit)? = null,
+    onInitialFontsReady: (() -> Unit)? = null,
 ): AutoCloseable {
-    val manager = OnDemandWebFontManager(cssUrl, resolver, scope, onLatinFamilyLoaded)
+    val manager = OnDemandWebFontManager(cssUrl, resolver, scope, onLatinFamilyLoaded, onInitialFontsReady)
     WebUnresolvedSymbolsRegistry.addListener(manager)
     return manager
 }
