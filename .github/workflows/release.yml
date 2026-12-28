@@ -116,7 +116,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           cargo tauri build --bundles nsis
 
-      - name: Assemble Portable ZIP and collect release assets
+      - name: Assemble Portable ZIP and collect Windows assets
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -126,7 +126,7 @@ jobs:
             (Get-Content "src-tauri\tauri.conf.json" -Raw | ConvertFrom-Json).version
           }
 
-          $outDir = Join-Path $PWD "release-assets"
+          $outDir = Join-Path $PWD "windows-assets"
           $portableDir = Join-Path $env:TEMP "NovaClash-Portable"
           $portableRes = Join-Path $portableDir "resources"
           if (Test-Path $outDir) { Remove-Item -Recurse -Force $outDir }
@@ -147,22 +147,115 @@ jobs:
             Copy-Item -Path $_.FullName -Destination $outDir -Force
           }
 
-          $sums = Get-ChildItem -Path $outDir -File | ForEach-Object {
-            $h = (Get-FileHash $_.FullName -Algorithm SHA256).Hash
-            "$h  $($_.Name)"
-          }
-          Set-Content -Path (Join-Path $outDir "SHA256SUMS.txt") -Value $sums -Encoding UTF8
-
           Get-ChildItem $outDir | Format-Table Name, Length
 
-      - name: Upload workflow artifacts
+      - name: Upload Windows workflow artifacts
         uses: actions/upload-artifact@v4
         with:
           name: NovaClash-Windows
-          path: release-assets/*
+          path: windows-assets/*
+
+  build-android:
+    name: Build Android (arm64-v8a APK)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup JDK 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Setup Android SDK (API 37 + build-tools 36.0.0)
+        run: |
+          set -euo pipefail
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+          PLATFORM_PKG=$("$SDKMANAGER" --list | grep -oE 'platforms;android-37(\.0)?' | head -n 1 || true)
+          PLATFORM_PKG="${PLATFORM_PKG:-platforms;android-37.0}"
+          echo "Installing $PLATFORM_PKG and build-tools;36.0.0"
+          "$SDKMANAGER" "$PLATFORM_PKG" "build-tools;36.0.0"
+
+      - name: Download Mihomo (linux-arm64 static) and Geo databases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p androidApp/src/main/jniLibs/arm64-v8a androidApp/src/main/assets
+
+          AUTH_HEADER=()
+          if [ -n "${GH_TOKEN:-}" ]; then
+            AUTH_HEADER=(-H "Authorization: Bearer $GH_TOKEN")
+          fi
+
+          MIHOMO_URL=$(curl -fsSL "${AUTH_HEADER[@]}" -H "User-Agent: NovaClash-Release-CI" \
+            "https://api.github.com/repos/MetaCubeX/mihomo/releases/latest" \
+            | python3 -c 'import sys,json,re; d=json.load(sys.stdin); print(next(a["browser_download_url"] for a in d["assets"] if re.match(r"^mihomo-linux-arm64-v.*\.gz$", a["name"])))')
+
+          curl -fsSL "${AUTH_HEADER[@]}" -L "$MIHOMO_URL" | gunzip > androidApp/src/main/jniLibs/arm64-v8a/libmihomo.so
+          chmod +x androidApp/src/main/jniLibs/arm64-v8a/libmihomo.so
+
+          curl -fsSL "${AUTH_HEADER[@]}" -L \
+            "https://github.com/MetaCubeX/meta-rules-dat/releases/latest/download/geoip.metadb" \
+            -o androidApp/src/main/assets/geoip.metadb
+          curl -fsSL "${AUTH_HEADER[@]}" -L \
+            "https://github.com/MetaCubeX/meta-rules-dat/releases/latest/download/geosite.dat" \
+            -o androidApp/src/main/assets/GeoSite.dat
+
+          ls -lh androidApp/src/main/jniLibs/arm64-v8a/libmihomo.so androidApp/src/main/assets/
+
+      - name: Build Android APK
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          ./gradlew :androidApp:assembleDebug --no-daemon
+
+      - name: Collect Android APK asset
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REF_NAME:-}" == v* ]]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+          else
+            VERSION=$(python3 -c 'import json; print(json.load(open("src-tauri/tauri.conf.json"))["version"])')
+          fi
+          mkdir -p android-assets
+          cp androidApp/build/outputs/apk/debug/androidApp-debug.apk "android-assets/NovaClash_${VERSION}_android-arm64.apk"
+          ls -lh android-assets/
+
+      - name: Upload Android workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: NovaClash-Android
+          path: android-assets/*
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [build-windows, build-android]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download Windows artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: NovaClash-Windows
+          path: release-assets
+
+      - name: Download Android artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: NovaClash-Android
+          path: release-assets
+
+      - name: Generate unified SHA256SUMS.txt
+        run: |
+          set -euo pipefail
+          cd release-assets
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
 
       - name: Publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           files: release-assets/*
