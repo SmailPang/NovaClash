@@ -392,6 +392,11 @@ private fun NovaClash(app: ClashStore, hasCustomBg: Boolean = false, bgBitmap: I
                 var topBarHeightDp by remember { mutableStateOf(statusBarTop + 56.dp) }
                 var dockedBottomBarHeightDp by remember { mutableStateOf(80.dp) }
                 val activeScrolled = mainTabListStates.getOrNull(currentTabIdx)?.canScrollBackward == true
+                Scaffold(
+                    modifier = Modifier.fillMaxSize(),
+                    containerColor = Color.Transparent,
+                    contentWindowInsets = WindowInsets(0, 0, 0, 0)
+                ) { _ ->
                 Box(modifier = Modifier.fillMaxSize()) {
                     Box(
                         modifier = Modifier
@@ -570,6 +575,7 @@ private fun NovaClash(app: ClashStore, hasCustomBg: Boolean = false, bgBitmap: I
                                 if (!floatingGlassBar) dockedBottomBarHeightDp = with(density) { it.height.toDp() }
                             }
                     )
+                }
                 }
             } else {
             Scaffold(
@@ -937,6 +943,11 @@ private fun NovaClash(app: ClashStore, hasCustomBg: Boolean = false, bgBitmap: I
                             val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
                             val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
                             var subTopBarHeightDp by remember { mutableStateOf(statusBarTop + 56.dp) }
+                            Scaffold(
+                                modifier = Modifier.fillMaxSize(),
+                                containerColor = Color.Transparent,
+                                contentWindowInsets = WindowInsets(0, 0, 0, 0)
+                            ) { _ ->
                             Box(modifier = Modifier.fillMaxSize()) {
                                 Box(
                                     modifier = Modifier
@@ -1016,6 +1027,7 @@ private fun NovaClash(app: ClashStore, hasCustomBg: Boolean = false, bgBitmap: I
                                         }
                                     }
                                 )
+                            }
                             }
                         }
                     }

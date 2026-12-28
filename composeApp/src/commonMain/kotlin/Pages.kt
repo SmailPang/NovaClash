@@ -88,37 +88,41 @@ private fun JsonObject.setting(key: String): String? {
 private fun generalSettings(settings: JsonObject): List<Section> {
     val timeouts = (listOf(1000, 2000, 3000, 4000, 5000, 8000, 10000, 15000, 30000) +
         (settings.text("delayTimeout").toIntOrNull() ?: 5000)).distinct().sorted()
-    return listOf(
-        Section("启动与后台",
-            Toggle("autoLaunch", "开机自启动"),
-            Toggle("startInTray", "静默启动", "启动后隐藏主窗口"),
-            Toggle("autoRun", "自动运行", "打开 NovaClash 时启动代理", false),
-            Toggle("closeToTray", "关闭时最小化到托盘", default = true),
-            Toggle("lightweightMode", "轻量模式", "最小化到托盘时销毁界面以降低内存占用，再次打开需重新加载", false)),
-        Section("订阅请求",
+    return buildList {
+        if (!isMobile()) {
+            add(
+                Section("启动与后台",
+                    Toggle("autoLaunch", "开机自启动"),
+                    Toggle("startInTray", "静默启动", "启动后隐藏主窗口"),
+                    Toggle("autoRun", "自动运行", "打开 NovaClash 时启动代理", false),
+                    Toggle("closeToTray", "关闭时最小化到托盘", default = true),
+                    Toggle("lightweightMode", "轻量模式", "最小化到托盘时销毁界面以降低内存占用，再次打开需重新加载", false))
+            )
+        }
+        add(Section("订阅请求",
             Input("userAgent", "用户代理", "订阅更新时使用的 User-Agent"),
-            Toggle("checkCertificate", "校验 TLS 证书", "关闭校验会增加订阅和备份被篡改的风险", true)),
-        Section("入站",
+            Toggle("checkCertificate", "校验 TLS 证书", "关闭校验会增加订阅和备份被篡改的风险", true)))
+        add(Section("入站",
             Input("mixedPort", "混合端口", "HTTP 和 SOCKS 共用此端口，修改后会重启运行中的内核", "7890", 1..65535),
             Input("network.lanClients", "允许访问的设备", "每行填写一个私网 IPv4 地址，最多 32 个", multiline = true),
             Toggle("network.shareLan", "局域网代理", "仅允许列表中的设备连接"),
-            Info("外部控制器", "本机端口 ${settings.text("controllerPort").ifBlank { "47891" }}")),
-        Section("连接",
+            Info("外部控制器", "本机端口 ${settings.text("controllerPort").ifBlank { "47891" }}")))
+        add(Section("连接",
             Choice("delayTimeout", "延迟测试超时", timeouts.map { "$it 毫秒" }, timeouts.map { it.toString() }, "5000"),
             Toggle("closeOnSwitch", "自动关闭连接", "切换代理节点时断开已有连接"),
             Toggle("trafficUsage", "流量统计", default = true),
-            Toggle("onlyStatisticsProxy", "仅统计代理流量")),
-        Section("内核",
+            Toggle("onlyStatisticsProxy", "仅统计代理流量")))
+        add(Section("内核",
             Choice("network.processMode", "查找进程", listOf("跟随配置", "始终查找", "按需查找", "关闭"),
                 listOf("profile", "always", "strict", "off")),
             Input("network.hosts", "Hosts", "每行填写一组域名和 IP 地址，如 example.org=192.168.1.1", multiline = true),
-            Toggle("appendSystemDns", "追加系统 DNS")),
-        Section("日志与诊断",
+            Toggle("appendSystemDns", "追加系统 DNS")))
+        add(Section("日志与诊断",
             Toggle("openLogs", "日志捕获", "开启后在后台记录内核与运行日志"),
             Choice("logLevel", "日志级别",
                 listOf("信息", "调试", "警告", "错误", "静默"), listOf("info", "debug", "warning", "error", "silent")),
-            Action("exportLogs", "导出日志", "将已捕获的运行日志导出到本地文件"))
-    )
+            Action("exportLogs", "导出日志", "将已捕获的运行日志导出到本地文件")))
+    }
 }
 
 private val congestion = listOf("cubic", "reno", "bbr")
@@ -426,7 +430,7 @@ private fun sections(page: String?, settings: JsonObject): List<Section> = when 
                 ),
                 Link("外观与主题", "主题模式、主题色与动效"),
                 Link("备份与恢复", "本地备份与 WebDAV 设置"),
-                Link("通用", "启动与后台、入站、连接与日志"),
+                Link("通用", if (isMobile()) "订阅请求、入站、连接与日志" else "启动与后台、入站、连接与日志"),
                 Link("高级配置", "网络、DNS、虚拟网卡、域名嗅探与时间同步")
             )
         )

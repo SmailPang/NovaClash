@@ -658,10 +658,40 @@ object AndroidBackend {
             val index = loadSubsIndex()
             val items = index["items"].jArr().filterIsInstance<JsonObject>()
             val existing = items.find { it.jText("id") == id } ?: error("未找到该订阅")
-            val url = existing.jText("url").trim()
-            require(url.isNotBlank()) { "本地配置不支持远程更新" }
-            val (body, userInfoHeader) = downloadWithHeaders(url)
-            saveSubscriptionYaml(id, existing.jText("name"), url, body, userInfoHeader, existing = existing)
+            val pluginId = existing.jText("pluginId").trim()
+            if (pluginId.isNotBlank()) {
+                val plugin = AndroidPluginRuntime.findPlugin(pluginId) ?: error("关联插件已卸载")
+                require(plugin.jFlag("enabled")) { "关联插件已禁用，请先在插件页启用" }
+                val mixedPort = loadSettings().jInt("mixedPort", DEFAULT_MIXED_PORT)
+                val out = AndroidPluginRuntime.executeHook(
+                    plugin = plugin,
+                    hookName = "onRefresh",
+                    arg = buildJsonObject {
+                        put("accountId", existing.jText("pluginAccount"))
+                        put("name", existing.jText("name"))
+                    },
+                    mixedPort = mixedPort
+                )
+                val yaml = out.jText("yaml")
+                require(yaml.isNotBlank()) { "插件未返回 yaml 配置" }
+                val nextName = existing.jText("name").ifBlank { out.jText("name").ifBlank { plugin.jText("name") } }
+                saveSubscriptionYaml(
+                    id = id,
+                    name = nextName,
+                    url = "",
+                    rawBody = yaml,
+                    userInfoHeader = null,
+                    existing = existing,
+                    pluginId = pluginId,
+                    pluginAccount = existing.jText("pluginAccount"),
+                    trafficOverride = out
+                )
+            } else {
+                val url = existing.jText("url").trim()
+                require(url.isNotBlank()) { "本地配置不支持远程更新" }
+                val (body, userInfoHeader) = downloadWithHeaders(url)
+                saveSubscriptionYaml(id, existing.jText("name"), url, body, userInfoHeader, existing = existing)
+            }
         }
 
         "save_profile_yaml" -> {
@@ -869,7 +899,76 @@ object AndroidBackend {
             JsonPrimitive(true)
         }
 
-        "list_plugins" -> JsonArray(emptyList())
+        "list_plugins" -> AndroidPluginRuntime.listPlugins()
+
+        "import_plugin" -> AndroidPluginRuntime.importPlugin(
+            filename = args.jText("name"),
+            contentBase64 = args.jText("contentBase64")
+        )
+
+        "toggle_plugin" -> AndroidPluginRuntime.togglePlugin(
+            id = args.jText("id"),
+            enabled = args.jFlag("enabled")
+        )
+
+        "remove_plugin" -> JsonPrimitive(AndroidPluginRuntime.removePlugin(args.jText("id")))
+
+        "plugin_login" -> {
+            val pluginId = args.jText("pluginId").trim()
+            val form = args["form"] as? JsonObject ?: JsonObject(emptyMap())
+            val plugin = AndroidPluginRuntime.findPlugin(pluginId) ?: error("插件不存在")
+            require(plugin.jFlag("enabled")) { "插件已禁用，请先在插件页启用" }
+            require(plugin.jText("kind") == "js-plugin") { "该插件不是可扩展脚本包" }
+            val mixedPort = loadSettings().jInt("mixedPort", DEFAULT_MIXED_PORT)
+            val out = AndroidPluginRuntime.executeHook(plugin, "onLogin", form, mixedPort)
+            val yaml = out.jText("yaml")
+            require(yaml.isNotBlank()) { "插件未返回 yaml 配置" }
+            val accountId = out.jText("accountId").trim().ifBlank {
+                form.jText("email").trim().ifBlank {
+                    form.jText("username").trim().ifBlank { UUID.randomUUID().toString() }
+                }
+            }
+            val name = out.jText("name").trim().ifBlank { plugin.jText("name").ifBlank { "插件订阅" } }
+            val index = loadSubsIndex()
+            val existing = index["items"].jArr().filterIsInstance<JsonObject>().find {
+                it.jText("pluginId") == pluginId && it.jText("pluginAccount") == accountId
+            }
+            val subId = existing?.jText("id")?.ifBlank { null } ?: UUID.randomUUID().toString()
+            saveSubscriptionYaml(
+                id = subId,
+                name = name,
+                url = "",
+                rawBody = yaml,
+                userInfoHeader = null,
+                existing = existing,
+                pluginId = pluginId,
+                pluginAccount = accountId,
+                trafficOverride = out
+            )
+        }
+
+        "plugin_edit_profile" -> {
+            val id = args.jText("id").trim()
+            val form = args["form"] as? JsonObject ?: JsonObject(emptyMap())
+            val index = loadSubsIndex()
+            val items = index["items"].jArr().filterIsInstance<JsonObject>().toMutableList()
+            val idx = items.indexOfFirst { it.jText("id") == id }
+            require(idx >= 0) { "配置不存在" }
+            val cur = items[idx]
+            val nextName = form.jText("name").trim().ifBlank { cur.jText("name") }
+            val updated = JsonObject(
+                cur + mapOf(
+                    "name" to JsonPrimitive(nextName),
+                    "updatedAt" to JsonPrimitive(System.currentTimeMillis() / 1000L)
+                )
+            )
+            items[idx] = updated
+            saveSubsIndex(buildJsonObject {
+                put("active", index.jText("active"))
+                put("items", JsonArray(items))
+            })
+            updated
+        }
 
         "service_status" -> buildJsonObject {
             put("installed", true)
@@ -937,12 +1036,17 @@ object AndroidBackend {
         rawBody: String,
         userInfoHeader: String?,
         existing: JsonObject?,
+        pluginId: String? = null,
+        pluginAccount: String? = null,
+        trafficOverride: JsonObject? = null,
     ): JsonObject {
         val parsed = previewProfileInternal(id, name, url, rawBody)
         val decodedBody = unwrapBase64IfNeeded(rawBody).trim().removePrefix("\uFEFF")
         subYamlFile(id).writeText(decodedBody, StandardCharsets.UTF_8)
 
         val userInfo = parseSubscriptionUserInfo(userInfoHeader)
+        val resolvedPluginId = pluginId ?: existing?.jText("pluginId")?.ifBlank { null }
+        val resolvedPluginAccount = pluginAccount ?: existing?.jText("pluginAccount")?.ifBlank { null }
         val item = buildJsonObject {
             put("id", id)
             put("name", name)
@@ -951,10 +1055,12 @@ object AndroidBackend {
             put("groups", parsed.jInt("groups", 0))
             put("rules", parsed.jInt("rules", 0))
             put("updatedAt", System.currentTimeMillis() / 1000L)
-            put("upload", userInfo["upload"] ?: existing?.jLong("upload") ?: 0L)
-            put("download", userInfo["download"] ?: existing?.jLong("download") ?: 0L)
-            put("total", userInfo["total"] ?: existing?.jLong("total") ?: 0L)
-            put("expire", userInfo["expire"] ?: existing?.jLong("expire") ?: 0L)
+            put("upload", trafficOverride?.jLong("upload") ?: userInfo["upload"] ?: existing?.jLong("upload") ?: 0L)
+            put("download", trafficOverride?.jLong("download") ?: userInfo["download"] ?: existing?.jLong("download") ?: 0L)
+            put("total", trafficOverride?.jLong("total") ?: userInfo["total"] ?: existing?.jLong("total") ?: 0L)
+            put("expire", trafficOverride?.jLong("expire") ?: userInfo["expire"] ?: existing?.jLong("expire") ?: 0L)
+            if (resolvedPluginId != null) put("pluginId", resolvedPluginId)
+            if (resolvedPluginAccount != null) put("pluginAccount", resolvedPluginAccount)
         }
 
         val index = loadSubsIndex()
