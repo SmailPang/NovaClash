@@ -37,6 +37,7 @@ kotlin {
         androidMain.dependencies {
             implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
             implementation("org.yaml:snakeyaml:2.3")
+            implementation("androidx.navigationevent:navigationevent-compose:1.2.0")
         }
         wasmJsMain.dependencies {
             npm("yaml", "2.9.1")

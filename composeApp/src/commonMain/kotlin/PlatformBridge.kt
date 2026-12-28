@@ -1,9 +1,12 @@
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.ImageBitmap
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 
 expect fun isDesktop(): Boolean
 expect fun isMobile(): Boolean
+@Composable
+expect fun PlatformBackHandler(enabled: Boolean, onBack: () -> Unit)
 expect fun currentWindowLabel(): String
 expect suspend fun invoke(cmd: String, args: JsonObject = emptyObject): JsonElement
 

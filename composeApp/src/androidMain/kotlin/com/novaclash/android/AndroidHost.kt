@@ -507,10 +507,10 @@ object AndroidBackend {
             val vpnRunning = isVpnActive()
             val coreRunning = vpnRunning || isBgProcessAlive()
             val nowMs = System.currentTimeMillis()
-            val uptimeSec = when {
-                vpnRunning && vpnStartedAtMs > 0L -> ((nowMs - vpnStartedAtMs) / 1000L).coerceAtLeast(0L)
-                coreRunning && bgStartedAtMs > 0L -> ((nowMs - bgStartedAtMs) / 1000L).coerceAtLeast(0L)
-                else -> 0L
+            val uptimeSec = if (vpnRunning && vpnStartedAtMs > 0L) {
+                ((nowMs - vpnStartedAtMs) / 1000L).coerceAtLeast(0L)
+            } else {
+                0L
             }
             buildJsonObject {
                 put("running", vpnRunning)

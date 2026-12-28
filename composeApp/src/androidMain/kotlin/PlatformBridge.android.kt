@@ -5,8 +5,12 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.util.Base64
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.navigationevent.NavigationEventInfo
+import androidx.navigationevent.compose.NavigationBackHandler
+import androidx.navigationevent.compose.rememberNavigationEventState
 import com.novaclash.android.AndroidBackend
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -33,6 +37,15 @@ private val bridgeScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.imme
 private val flagCache = ConcurrentHashMap<String, ImageBitmap>()
 
 actual fun isMobile(): Boolean = true
+
+@Composable
+actual fun PlatformBackHandler(enabled: Boolean, onBack: () -> Unit) {
+    NavigationBackHandler(
+        state = rememberNavigationEventState(NavigationEventInfo.None),
+        isBackEnabled = enabled,
+        onBackCompleted = onBack,
+    )
+}
 
 actual fun isDesktop(): Boolean = true
 
@@ -168,32 +181,158 @@ actual suspend fun loadSvgFlag(code: String): ImageBitmap? {
     flagCache[key]?.let { return it }
     return withContext(Dispatchers.Default) {
         runCatching {
-            val size = 96
+            val size = 128
             val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(bmp)
-            val bgColor = when (key) {
-                "CN", "HK", "TW", "SG", "JP", "VN", "TR", "CH" -> 0xFFDE2910.toInt()
-                "US", "GB", "AU", "NZ", "FR", "NL", "KR", "EU", "UN" -> 0xFF1D4ED8.toInt()
-                "DE", "BE", "ES", "SE", "UA" -> 0xFFD97706.toInt()
-                "CA", "PL", "ID", "MY", "TH" -> 0xFFDC2626.toInt()
-                "IN", "BR", "IT", "IE", "MX", "SA" -> 0xFF15803D.toInt()
-                else -> 0xFF334155.toInt()
+            val clipPath = android.graphics.Path().apply {
+                addCircle(size / 2f, size / 2f, size / 2f, android.graphics.Path.Direction.CW)
             }
-            val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = bgColor
-                style = Paint.Style.FILL
-            }
-            canvas.drawCircle(size / 2f, size / 2f, size / 2f, bgPaint)
+            canvas.clipPath(clipPath)
+            val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
 
-            val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = 0xFFFFFFFF.toInt()
-                textSize = 36f
-                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-                textAlign = Paint.Align.CENTER
+            fun drawStar(cx: Float, cy: Float, r: Float, color: Int) {
+                p.color = color
+                val star = android.graphics.Path()
+                for (i in 0 until 10) {
+                    val rad = Math.toRadians((-90.0 + i * 36.0))
+                    val dist = if (i % 2 == 0) r else r * 0.382f
+                    val x = cx + (kotlin.math.cos(rad) * dist).toFloat()
+                    val y = cy + (kotlin.math.sin(rad) * dist).toFloat()
+                    if (i == 0) star.moveTo(x, y) else star.lineTo(x, y)
+                }
+                star.close()
+                canvas.drawPath(star, p)
             }
-            val fm = textPaint.fontMetrics
-            val baseline = size / 2f - (fm.ascent + fm.descent) / 2f
-            canvas.drawText(key, size / 2f, baseline, textPaint)
+
+            when (key) {
+                "CN" -> {
+                    p.color = 0xFFDE2910.toInt()
+                    canvas.drawRect(0f, 0f, size.toFloat(), size.toFloat(), p)
+                    drawStar(36f, 40f, 16f, 0xFFFFDE00.toInt())
+                    drawStar(62f, 22f, 5.5f, 0xFFFFDE00.toInt())
+                    drawStar(72f, 34f, 5.5f, 0xFFFFDE00.toInt())
+                    drawStar(72f, 50f, 5.5f, 0xFFFFDE00.toInt())
+                    drawStar(62f, 62f, 5.5f, 0xFFFFDE00.toInt())
+                }
+                "JP" -> {
+                    p.color = 0xFFFFFFFF.toInt()
+                    canvas.drawRect(0f, 0f, size.toFloat(), size.toFloat(), p)
+                    p.color = 0xFFBC002D.toInt()
+                    canvas.drawCircle(size / 2f, size / 2f, size * 0.28f, p)
+                }
+                "US" -> {
+                    val stripeH = size / 13f
+                    for (i in 0 until 13) {
+                        p.color = if (i % 2 == 0) 0xFFB22234.toInt() else 0xFFFFFFFF.toInt()
+                        canvas.drawRect(0f, i * stripeH, size.toFloat(), (i + 1) * stripeH, p)
+                    }
+                    p.color = 0xFF3C3B6E.toInt()
+                    canvas.drawRect(0f, 0f, size * 0.52f, stripeH * 7f, p)
+                    for (r in 0 until 4) {
+                        for (c in 0 until 5) {
+                            drawStar(12f + c * 11f, 10f + r * 14f, 3.2f, 0xFFFFFFFF.toInt())
+                        }
+                    }
+                }
+                "HK" -> {
+                    p.color = 0xFFDE2910.toInt()
+                    canvas.drawRect(0f, 0f, size.toFloat(), size.toFloat(), p)
+                    p.color = 0xFFFFFFFF.toInt()
+                    for (i in 0 until 5) {
+                        val rad = Math.toRadians((-90.0 + i * 72.0))
+                        val cx = size / 2f + (kotlin.math.cos(rad) * 20f).toFloat()
+                        val cy = size / 2f + (kotlin.math.sin(rad) * 20f).toFloat()
+                        canvas.drawCircle(cx, cy, 11f, p)
+                    }
+                    p.color = 0xFFDE2910.toInt()
+                    canvas.drawCircle(size / 2f, size / 2f, 6f, p)
+                }
+                "TW" -> {
+                    p.color = 0xFFFE0000.toInt()
+                    canvas.drawRect(0f, 0f, size.toFloat(), size.toFloat(), p)
+                    p.color = 0xFF000095.toInt()
+                    canvas.drawRect(0f, 0f, size * 0.54f, size * 0.52f, p)
+                    drawStar(36f, 34f, 15f, 0xFFFFFFFF.toInt())
+                    p.color = 0xFF000095.toInt()
+                    canvas.drawCircle(36f, 34f, 9f, p)
+                    p.color = 0xFFFFFFFF.toInt()
+                    canvas.drawCircle(36f, 34f, 7f, p)
+                }
+                "SG" -> {
+                    p.color = 0xFFEF3340.toInt()
+                    canvas.drawRect(0f, 0f, size.toFloat(), size / 2f, p)
+                    p.color = 0xFFFFFFFF.toInt()
+                    canvas.drawRect(0f, size / 2f, size.toFloat(), size.toFloat(), p)
+                    p.color = 0xFFFFFFFF.toInt()
+                    canvas.drawCircle(42f, 34f, 16f, p)
+                    p.color = 0xFFEF3340.toInt()
+                    canvas.drawCircle(48f, 34f, 14f, p)
+                    drawStar(64f, 24f, 4.2f, 0xFFFFFFFF.toInt())
+                    drawStar(74f, 32f, 4.2f, 0xFFFFFFFF.toInt())
+                    drawStar(70f, 44f, 4.2f, 0xFFFFFFFF.toInt())
+                    drawStar(58f, 44f, 4.2f, 0xFFFFFFFF.toInt())
+                    drawStar(54f, 32f, 4.2f, 0xFFFFFFFF.toInt())
+                }
+                "KR" -> {
+                    p.color = 0xFFFFFFFF.toInt()
+                    canvas.drawRect(0f, 0f, size.toFloat(), size.toFloat(), p)
+                    val rect = android.graphics.RectF(36f, 36f, 92f, 92f)
+                    p.color = 0xFFCD2E3A.toInt()
+                    canvas.drawArc(rect, 180f, 180f, true, p)
+                    p.color = 0xFF0047A0.toInt()
+                    canvas.drawArc(rect, 0f, 180f, true, p)
+                    p.color = 0xFFCD2E3A.toInt()
+                    canvas.drawCircle(50f, 64f, 14f, p)
+                    p.color = 0xFF0047A0.toInt()
+                    canvas.drawCircle(78f, 64f, 14f, p)
+                }
+                "DE" -> {
+                    p.color = 0xFF000000.toInt()
+                    canvas.drawRect(0f, 0f, size.toFloat(), size / 3f, p)
+                    p.color = 0xFFDD0000.toInt()
+                    canvas.drawRect(0f, size / 3f, size.toFloat(), size * 2f / 3f, p)
+                    p.color = 0xFFFFCE00.toInt()
+                    canvas.drawRect(0f, size * 2f / 3f, size.toFloat(), size.toFloat(), p)
+                }
+                "GB" -> {
+                    p.color = 0xFF012169.toInt()
+                    canvas.drawRect(0f, 0f, size.toFloat(), size.toFloat(), p)
+                    p.style = Paint.Style.STROKE
+                    p.color = 0xFFFFFFFF.toInt()
+                    p.strokeWidth = 22f
+                    canvas.drawLine(0f, 0f, size.toFloat(), size.toFloat(), p)
+                    canvas.drawLine(size.toFloat(), 0f, 0f, size.toFloat(), p)
+                    p.color = 0xFFC8102E.toInt()
+                    p.strokeWidth = 10f
+                    canvas.drawLine(0f, 0f, size.toFloat(), size.toFloat(), p)
+                    canvas.drawLine(size.toFloat(), 0f, 0f, size.toFloat(), p)
+                    p.style = Paint.Style.FILL
+                    p.color = 0xFFFFFFFF.toInt()
+                    canvas.drawRect(0f, size / 2f - 16f, size.toFloat(), size / 2f + 16f, p)
+                    canvas.drawRect(size / 2f - 16f, 0f, size / 2f + 16f, size.toFloat(), p)
+                    p.color = 0xFFC8102E.toInt()
+                    canvas.drawRect(0f, size / 2f - 9f, size.toFloat(), size / 2f + 9f, p)
+                    canvas.drawRect(size / 2f - 9f, 0f, size / 2f + 9f, size.toFloat(), p)
+                }
+                else -> {
+                    p.color = when (key) {
+                        "FR", "NL", "AU", "NZ", "EU", "UN" -> 0xFF1D4ED8.toInt()
+                        "CA", "ID", "MY", "TH", "VN", "TR", "CH" -> 0xFFDC2626.toInt()
+                        "IN", "BR", "IT", "IE", "MX", "SA" -> 0xFF15803D.toInt()
+                        else -> 0xFF334155.toInt()
+                    }
+                    canvas.drawRect(0f, 0f, size.toFloat(), size.toFloat(), p)
+                    val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = 0xFFFFFFFF.toInt()
+                        textSize = 44f
+                        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                        textAlign = Paint.Align.CENTER
+                    }
+                    val fm = textPaint.fontMetrics
+                    val baseline = size / 2f - (fm.ascent + fm.descent) / 2f
+                    canvas.drawText(key, size / 2f, baseline, textPaint)
+                }
+            }
 
             bmp.asImageBitmap().also { flagCache[key] = it }
         }.getOrNull()

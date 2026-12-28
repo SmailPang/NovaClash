@@ -221,7 +221,22 @@ private fun NovaClash(app: ClashStore, hasCustomBg: Boolean = false) {
         if (idx != 5) settingsStack = emptyList()
     }
     val mobile = isMobile()
-    val navItems = remember(icons) { pages.zip(icons) }
+    PlatformBackHandler(enabled = settingsStack.isNotEmpty() || (mobile && page != 0)) {
+        if (settingsStack.isNotEmpty()) {
+            settingsStack = settingsStack.dropLast(1)
+        } else if (mobile && page != 0) {
+            selectPage(0)
+        }
+    }
+    val mobileTabs = remember(icons) {
+        listOf(
+            Triple(0, "概览", icons[0]),
+            Triple(1, "代理", icons[1]),
+            Triple(2, "配置", icons[2]),
+            Triple(5, "更多", icons[5]),
+        )
+    }
+    val navItems = remember(mobileTabs) { mobileTabs.map { it.second to it.third } }
     val kernelStatusColor = when {
         app.state.starting || (app.native && !app.coreCheckedOnce) -> Color(0xFFF59E0B)
         !app.native || app.state.coreRunning -> Color(0xFF16A34A)
@@ -410,10 +425,11 @@ private fun NovaClash(app: ClashStore, hasCustomBg: Boolean = false) {
                 },
                 bottomBar = {
                     if (mobile) {
+                        val selectedTabIdx = mobileTabs.indexOfFirst { it.first == page }.coerceAtLeast(0)
                         AdaptiveNavigationBar(
                             items = navItems,
-                            selectedIndex = page,
-                            onSelect = selectPage
+                            selectedIndex = selectedTabIdx,
+                            onSelect = { idx -> selectPage(mobileTabs[idx].first) }
                         )
                     } else if (!wide) {
                         NavigationBar {
@@ -619,17 +635,55 @@ private fun NovaClash(app: ClashStore, hasCustomBg: Boolean = false) {
                                             .background(MiuixTheme.colorScheme.surface)
                                     )
                             ) {
-                                LazyColumn(
-                                    state = listState,
-                                    modifier = Modifier.fillMaxSize(),
-                                    contentPadding = PaddingValues(
-                                        start = if (wide) 24.dp else 12.dp,
-                                        end = if (wide) 24.dp else 12.dp,
-                                        top = innerPadding.calculateTopPadding() + 8.dp,
-                                        bottom = 32.dp
-                                    )
-                                ) {
-                                    item { SettingsPage(app, targetSubpage) { settingsStack = settingsStack + it } }
+                                var subRuleQuery by remember { mutableStateOf("") }
+                                Box(modifier = Modifier.fillMaxSize()) {
+                                    if (targetSubpage == "规则" && app.state.rules.isEmpty()) {
+                                        Text(
+                                            text = "暂无分流规则",
+                                            style = MiuixTheme.textStyles.body1,
+                                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                            modifier = Modifier.align(Alignment.Center)
+                                        )
+                                    } else if (targetSubpage == "插件" && app.state.plugins.isEmpty()) {
+                                        Text(
+                                            text = "暂无已安装插件",
+                                            style = MiuixTheme.textStyles.body1,
+                                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                            modifier = Modifier.align(Alignment.Center)
+                                        )
+                                    } else {
+                                        LazyColumn(
+                                            state = listState,
+                                            modifier = Modifier.fillMaxSize(),
+                                            contentPadding = PaddingValues(
+                                                start = if (wide) 24.dp else 12.dp,
+                                                end = if (wide) 24.dp else 12.dp,
+                                                top = innerPadding.calculateTopPadding() + 8.dp,
+                                                bottom = if (targetSubpage == "插件") 88.dp else 32.dp
+                                            )
+                                        ) {
+                                            when (targetSubpage) {
+                                                "规则" -> ruleList(app, subRuleQuery) { subRuleQuery = it }
+                                                "插件" -> item { PluginsPage(app) }
+                                                else -> item { SettingsPage(app, targetSubpage) { settingsStack = settingsStack + it } }
+                                            }
+                                        }
+                                    }
+                                    if (targetSubpage == "插件") {
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.BottomEnd)
+                                                .padding(end = if (mobile) 20.dp else 24.dp, bottom = if (mobile) 16.dp else 24.dp)
+                                        ) {
+                                            AdaptiveFab(onClick = { app.importPluginFile() }) {
+                                                Icon(
+                                                    imageVector = symbols.Add.toImageVector(),
+                                                    contentDescription = "导入插件",
+                                                    tint = MiuixTheme.colorScheme.onPrimary
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }

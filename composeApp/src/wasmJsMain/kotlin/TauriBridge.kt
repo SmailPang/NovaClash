@@ -17,6 +17,9 @@ actual fun isDesktop(): Boolean = isDesktopJs()
 
 actual fun isMobile(): Boolean = false
 
+@androidx.compose.runtime.Composable
+actual fun PlatformBackHandler(enabled: Boolean, onBack: () -> Unit) {}
+
 @JsFun("() => window.__TAURI_INTERNALS__?.metadata?.currentWindow?.label || ''")
 private external fun currentWindowLabelJs(): String
 

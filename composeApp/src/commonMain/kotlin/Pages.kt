@@ -407,15 +407,31 @@ private fun MarkdownCard(markdown: String, modifier: Modifier = Modifier) {
 }
 
 private fun sections(page: String?, settings: JsonObject): List<Section> = when (page) {
-    null -> listOf(
-        Section("设置",
-            Choice("language", "语言",
-                listOf("跟随系统", "简体中文", "英语", "西班牙语", "法语", "日语", "韩语", "俄语")),
-            Link("外观与主题", "主题模式、主题色与动效"),
-            Link("备份与恢复", "本地备份与 WebDAV 设置"),
-            Link("通用", "启动与后台、入站、连接与日志"),
-            Link("高级配置", "网络、DNS、虚拟网卡、域名嗅探与时间同步")),
-        Section("其他", Link("免责声明", "使用说明、隐私与责任"), Link("关于", "NovaClash v0.1.0-rc7")))
+    null -> buildList {
+        if (isMobile()) {
+            add(
+                Section(
+                    "功能",
+                    Link("规则", "查看当前生效的分流规则"),
+                    Link("插件", "管理已安装的扩展插件")
+                )
+            )
+        }
+        add(
+            Section(
+                "设置",
+                Choice(
+                    "language", "语言",
+                    listOf("跟随系统", "简体中文", "英语", "西班牙语", "法语", "日语", "韩语", "俄语")
+                ),
+                Link("外观与主题", "主题模式、主题色与动效"),
+                Link("备份与恢复", "本地备份与 WebDAV 设置"),
+                Link("通用", "启动与后台、入站、连接与日志"),
+                Link("高级配置", "网络、DNS、虚拟网卡、域名嗅探与时间同步")
+            )
+        )
+        add(Section("其他", Link("免责声明", "使用说明、隐私与责任"), Link("关于", "NovaClash v0.1.0-rc7")))
+    }
     "外观与主题" -> listOf(
         Section("显示",
             Choice("themeColor", "主题色", listOf("默认", "蓝色", "绿色", "紫色", "橙色"))),

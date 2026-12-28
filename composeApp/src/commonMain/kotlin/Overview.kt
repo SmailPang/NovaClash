@@ -566,11 +566,12 @@ fun OverviewDashboard(app: ClashStore) {
     }
 
     val settings = s.settings
+    val mobile = isMobile()
     val heroCard: @Composable () -> Unit = {
         AdaptiveCard(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(216.dp)
+                .then(if (mobile) Modifier.heightIn(min = 200.dp) else Modifier.height(216.dp))
                 .onGloballyPositioned { cardRootPos = it.positionInRoot() },
             insideMargin = PaddingValues(0.dp),
             colors = CardDefaults.defaultColors(
@@ -579,7 +580,8 @@ fun OverviewDashboard(app: ClashStore) {
         ) {
             Box(
                 modifier = Modifier
-                    .fillMaxSize()
+                    .fillMaxWidth()
+                    .then(if (mobile) Modifier else Modifier.fillMaxHeight())
                     .drawBehind {
                         drawRect(baseCardBg)
                         val p = revealProgress.value
@@ -598,8 +600,135 @@ fun OverviewDashboard(app: ClashStore) {
                             )
                         }
                     }
-                    .padding(20.dp)
+                    .padding(if (mobile) 16.dp else 20.dp)
             ) {
+                if (mobile) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        Text(
+                            text = "连接概览",
+                            style = MiuixTheme.textStyles.subtitle,
+                            color = MiuixTheme.colorScheme.onBackgroundVariant
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            CountryFlagIcon(
+                                code = ipInfo.countryCode,
+                                onClick = if (app.native && !app.ipLoading) {
+                                    { app.syncIp(force = true) }
+                                } else null
+                            )
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = if (hideIp) "***.***.***.***" else ipInfo.ip,
+                                        style = MiuixTheme.textStyles.title4.copy(
+                                            fontWeight = FontWeight.Bold,
+                                            fontFeatureSettings = "tnum"
+                                        ),
+                                        color = MiuixTheme.colorScheme.onSurfaceContainer,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    IconButton(
+                                        onClick = { hideIp = !hideIp },
+                                        minWidth = 28.dp,
+                                        minHeight = 28.dp
+                                    ) {
+                                        Icon(
+                                            imageVector = (if (hideIp) sym.Hide else sym.Show).toImageVector(),
+                                            contentDescription = if (hideIp) "显示 IP" else "隐藏 IP",
+                                            modifier = Modifier.size(16.dp),
+                                            tint = MiuixTheme.colorScheme.onSurfaceVariantActions
+                                        )
+                                    }
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    if (ipInfo.ipType.isNotBlank() && ipInfo.purity.isNotBlank()) {
+                                        IpTag(ipInfo.ipType, tagBg, tagFg)
+                                        IpTag(ipInfo.purity, tagBg, tagFg)
+                                    } else if (ipInfo.ip != "检测失败") {
+                                        IpTag("检测中", tagBg, tagFg)
+                                    }
+                                }
+                            }
+                            AdaptiveFab(
+                                onClick = {
+                                    if (!app.busy) app.execute(if (active) "stop_kernel" else "start_kernel")
+                                },
+                                modifier = Modifier.onGloballyPositioned { coords ->
+                                    val pos = coords.positionInRoot()
+                                    val cx = pos.x - cardRootPos.x + coords.size.width / 2f
+                                    val cy = pos.y - cardRootPos.y + coords.size.height / 2f
+                                    fabCenterInCard = Offset(cx, cy)
+                                },
+                                size = 56.dp,
+                                containerColor = fabBg
+                            ) {
+                                Icon(
+                                    imageVector = (if (active) sym.Pause else sym.Play).toImageVector(),
+                                    contentDescription = if (active) "暂停运行" else "开始运行",
+                                    modifier = Modifier.size(24.dp),
+                                    tint = Color.White
+                                )
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(16.dp),
+                            verticalAlignment = Alignment.Top
+                        ) {
+                            Column(
+                                modifier = Modifier.width(86.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = "运行时间",
+                                    style = MiuixTheme.textStyles.footnote2,
+                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                )
+                                Text(
+                                    text = formatUptime(uptimeSeconds),
+                                    style = MiuixTheme.textStyles.body1.copy(
+                                        fontWeight = FontWeight.Medium,
+                                        fontFeatureSettings = "tnum"
+                                    ),
+                                    color = MiuixTheme.colorScheme.onSurfaceContainer,
+                                    maxLines = 1
+                                )
+                            }
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = "提供商",
+                                    style = MiuixTheme.textStyles.footnote2,
+                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                )
+                                Text(
+                                    text = ipInfo.provider,
+                                    style = MiuixTheme.textStyles.body1.copy(fontWeight = FontWeight.Medium),
+                                    color = MiuixTheme.colorScheme.onSurfaceContainer,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                } else {
                 Row(
                     modifier = Modifier.fillMaxSize(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -737,27 +866,29 @@ fun OverviewDashboard(app: ClashStore) {
                         )
                     }
                 }
+                }
             }
         }
     }
 
     val modeAndProxyCard: @Composable () -> Unit = {
-        // 连接概览下方同宽卡片：模式切换 + 同行系统代理/虚拟网卡开关（无分割线）
+        // 连接概览下方同宽卡片：模式切换 + 同行系统代理/虚拟网卡开关（手机端仅展示模式切换）
         AdaptiveCard(
-            modifier = Modifier.fillMaxWidth().height(128.dp),
+            modifier = Modifier.fillMaxWidth().then(if (mobile) Modifier else Modifier.height(128.dp)),
             insideMargin = PaddingValues(16.dp)
         ) {
             Column(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxWidth().then(if (mobile) Modifier else Modifier.fillMaxHeight()),
                 verticalArrangement = Arrangement.SpaceBetween
             ) {
                 AdaptiveTabRow(
                     tabs = listOf("规则", "全局", "直连"),
                     selectedTabIndex = modes.indexOf(settings.text("mode")).coerceAtLeast(0),
                     onTabSelected = { app.execute("set_mode", obj("mode" to JsonPrimitive(modes[it]))) },
-                    maxWidth = 240.dp,
+                    maxWidth = if (mobile) 400.dp else 240.dp,
                     modifier = Modifier.fillMaxWidth()
                 )
+                if (!mobile) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(24.dp),
@@ -795,6 +926,7 @@ fun OverviewDashboard(app: ClashStore) {
                             enabled = !app.busy && !s.starting
                         )
                     }
+                }
                 }
             }
         }
