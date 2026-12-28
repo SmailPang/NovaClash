@@ -104,6 +104,11 @@ class ClashStore(private val scope: CoroutineScope) {
         private set
     var message by mutableStateOf("")
     var needsElevation by mutableStateOf(false)
+    var serviceInstalled by mutableStateOf(false)
+        private set
+    var serviceRunning by mutableStateOf(false)
+        private set
+    var needsService by mutableStateOf(false)
     var ipSnapshot by mutableStateOf(IpSnapshot("UN", "正在检测...", "", "", "检测中"))
         private set
     var ipLoading by mutableStateOf(false)
@@ -181,8 +186,46 @@ class ClashStore(private val scope: CoroutineScope) {
         writeLocal("nova.cardBlur.v1", clamped.toString())
     }
 
+    private fun applyServiceStatus(status: JsonObject) {
+        serviceInstalled = status.flag("installed")
+        serviceRunning = status.flag("running")
+    }
+
+    fun installService() = runTask {
+        val retryTun = needsService
+        needsService = false
+        if (!native) {
+            message = "当前环境不支持系统服务"
+            return@runTask
+        }
+        val res = invoke("install_service").record()
+        applyServiceStatus(res)
+        if (serviceRunning) {
+            if (retryTun) {
+                applyCommand("update_settings", obj("patch" to obj("tun" to JsonPrimitive(true))))
+                message = "系统服务已安装并启动，虚拟网卡已开启"
+            } else {
+                message = "系统服务已安装并启动"
+            }
+        } else {
+            message = "系统服务已安装，但尚未运行"
+        }
+    }
+
+    fun uninstallService() = runTask {
+        if (!native) {
+            message = "当前环境不支持系统服务"
+            return@runTask
+        }
+        val res = invoke("uninstall_service").record()
+        applyServiceStatus(res)
+        reload()
+        message = "系统服务已卸载"
+    }
+
     fun relaunchAsAdmin() = runTask {
         needsElevation = false
+        needsService = false
         if (native) {
             invoke("relaunch_as_admin")
         }
@@ -569,6 +612,7 @@ class ClashStore(private val scope: CoroutineScope) {
         val profiles = invoke("list_subscriptions").jsonObject
         val items = profiles.rows("items")
         val plugins = runCatching { invoke("list_plugins").array().filterIsInstance<JsonObject>() }.getOrDefault(emptyList())
+        runCatching { invoke("service_status").record() }.getOrNull()?.let(::applyServiceStatus)
         if (settings.flag("autoRun") && !running && !startup.flag("starting") && startup.text("error").isBlank() && items.isNotEmpty() && !autoStartAttempted) {
             autoStartAttempted = true
             try {
@@ -579,8 +623,11 @@ class ClashStore(private val scope: CoroutineScope) {
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
                 val err = e.message.orEmpty()
-                if (err.contains("needs_elevation")) needsElevation = true
-                else message = err.ifBlank { "内核自动启动失败" }
+                when {
+                    err.contains("needs_service") -> needsService = true
+                    err.contains("needs_elevation") -> needsElevation = true
+                    else -> message = err.ifBlank { "内核自动启动失败" }
+                }
             }
         }
         val uptimeSec = statusObj.text("uptime").toLongOrNull() ?: 0L
@@ -689,8 +736,11 @@ class ClashStore(private val scope: CoroutineScope) {
                     } catch (e: Throwable) {
                         state = state.copy(settings = prevSettings)
                         val err = e.message.orEmpty()
-                        if (err.contains("needs_elevation")) needsElevation = true
-                        else message = err.ifBlank { "保存设置失败" }
+                        when {
+                            err.contains("needs_service") -> needsService = true
+                            err.contains("needs_elevation") -> needsElevation = true
+                            else -> message = err.ifBlank { "保存设置失败" }
+                        }
                     }
                 }
                 return
@@ -882,7 +932,13 @@ class ClashStore(private val scope: CoroutineScope) {
                 }
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
-                if (e.message.orEmpty().contains("needs_elevation")) {
+                val err = e.message.orEmpty()
+                if (err.contains("needs_service")) {
+                    needsService = true
+                    reload()
+                    return
+                }
+                if (err.contains("needs_elevation")) {
                     needsElevation = true
                     reload()
                     return

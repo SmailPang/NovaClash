@@ -14,6 +14,14 @@ edition = "2024"
 name = "novaclash_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
+[[bin]]
+name = "novaclash"
+path = "src/main.rs"
+
+[[bin]]
+name = "novaclash-service"
+path = "src/bin/novaclash-service.rs"
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
@@ -27,7 +35,7 @@ tauri-plugin-global-shortcut = "2"
 tauri-plugin-single-instance = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tokio = { version = "1", features = ["time", "sync"] }
+tokio = { version = "1", features = ["time", "sync", "net", "io-util", "rt-multi-thread", "macros"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 urlencoding = "2"
 serde_yaml = "0.9"
@@ -42,7 +50,8 @@ rfd = { version = "0.15", default-features = false }
 crypto_box = { version = "0.9", features = ["seal", "salsa20"] }
 [target.'cfg(windows)'.dependencies]
 winreg = "0.52"
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_JobObjects", "Win32_Security", "Win32_Security_Cryptography", "Win32_System_Threading", "Win32_System_ProcessStatus", "Win32_Networking_WinInet", "Win32_Graphics_Dwm"] }
+windows-service = "0.8"
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_JobObjects", "Win32_Security", "Win32_Security_Cryptography", "Win32_System_Threading", "Win32_System_ProcessStatus", "Win32_Networking_WinInet", "Win32_Graphics_Dwm", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 futures-util = "0.3"
 
 

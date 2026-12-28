@@ -15,6 +15,7 @@ mod selections;
 mod profile_tools;
 mod refresh;
 mod desktop;
+pub mod service_ipc;
 mod settings;
 mod store;
 mod subscription;
@@ -50,7 +51,7 @@ struct AppState {
     active_mixed_port: AtomicU16,
     active_controller_port: AtomicU16,
     proxy_started: Mutex<Option<std::time::Instant>>,
-    exiting: AtomicBool,
+    pub(crate) exiting: AtomicBool,
     startup_error: Mutex<Option<String>>,
     kernel: Mutex<Kernel>,
     settings: Mutex<Settings>,
@@ -180,9 +181,15 @@ pub(crate) async fn ensure_core(
             }
         }
     }
-    if with_tun && !elevation::is_elevated() {
-        return Err("needs_elevation".to_string());
-    }
+    let use_service = if with_tun {
+        let running = service_ipc::ping().await.is_some();
+        if !running && !elevation::is_elevated() {
+            return Err("needs_service".to_string());
+        }
+        running
+    } else {
+        false
+    };
     if state.core_tun.load(Ordering::Acquire) {
         graceful_disable_tun(state).await;
     }
@@ -207,7 +214,52 @@ pub(crate) async fn ensure_core(
     runtime_settings.network.validate()?;
     let chain_config = state.chain.lock().unwrap().clone();
     let path = config::config_path();
-    let control = {
+    let binary = kernel::core_path();
+    let work_dir = kernel::data_dir();
+    let control = if use_service {
+        let (ctl, ctl_port, mix_port) = {
+            let mut kernel = state.kernel.lock().unwrap();
+            if state.exiting.load(Ordering::Acquire) {
+                return Err("应用正在退出".into());
+            }
+            state.core_ready.store(false, Ordering::Release);
+            kernel.stop();
+            let ctl_port = pick_available_port(
+                runtime_settings.controller_port,
+                std::net::Ipv4Addr::LOCALHOST,
+                None,
+            )?;
+            let mix_ip = if runtime_settings.network.share_lan {
+                std::net::Ipv4Addr::UNSPECIFIED
+            } else {
+                std::net::Ipv4Addr::LOCALHOST
+            };
+            let mix_port = pick_available_port(runtime_settings.mixed_port, mix_ip, Some(ctl_port))?;
+            runtime_settings.controller_port = ctl_port;
+            runtime_settings.mixed_port = mix_port;
+            let yaml = config::build(
+                body.as_deref(),
+                &runtime_settings,
+                chain_config.as_ref(),
+                with_tun,
+            );
+            config::write(&path, &yaml)?;
+            let ctl = kernel.prepare_service_start(&binary, &work_dir, &path)?;
+            (ctl, ctl_port, mix_port)
+        };
+        let pid = service_ipc::start_core(&binary, &work_dir, &path).await?;
+        if state.exiting.load(Ordering::Acquire) {
+            let _ = service_ipc::stop_core().await;
+            return Err("应用正在退出".into());
+        }
+        {
+            let mut kernel = state.kernel.lock().unwrap();
+            kernel.attach_service(pid, ctl.clone());
+            state.active_controller_port.store(ctl_port, Ordering::Release);
+            state.active_mixed_port.store(mix_port, Ordering::Release);
+        }
+        ctl
+    } else {
         let mut kernel = state.kernel.lock().unwrap();
         if state.exiting.load(Ordering::Acquire) {
             return Err("应用正在退出".into());
@@ -234,7 +286,7 @@ pub(crate) async fn ensure_core(
             with_tun,
         );
         config::write(&path, &yaml)?;
-        let ctl = kernel.start(&kernel::core_path(), &kernel::data_dir(), &path)?;
+        let ctl = kernel.start(&binary, &work_dir, &path)?;
         state.active_controller_port.store(ctl_port, Ordering::Release);
         state.active_mixed_port.store(mix_port, Ordering::Release);
         ctl
@@ -456,6 +508,12 @@ async fn monitor_core(app: tauri::AppHandle) {
             continue;
         }
         let mixed_port = state.current_mixed_port();
+        let is_service = state.kernel.lock().unwrap().is_service_managed();
+        if is_service {
+            if let Ok(None) = service_ipc::core_status().await {
+                state.kernel.lock().unwrap().mark_service_stopped();
+            }
+        }
         let mut kernel = state.kernel.lock().unwrap();
         if !state.online.load(Ordering::Acquire)
             || state.starting.load(Ordering::Acquire)
@@ -589,6 +647,46 @@ fn elevation_status() -> Value {
     json!({ "elevated": elevation::is_elevated() })
 }
 
+#[tauri::command]
+async fn service_status() -> Value {
+    let installed = service_ipc::is_service_installed();
+    let version = service_ipc::ping().await;
+    let running = version.is_some();
+    json!({ "installed": installed, "running": running, "version": version })
+}
+
+#[tauri::command]
+async fn install_service() -> Result<Value, String> {
+    service_ipc::run_elevated_service_cmd("install")?;
+    for _ in 0..25 {
+        if service_ipc::ping().await.is_some() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+    }
+    Ok(service_status().await)
+}
+
+#[tauri::command]
+async fn uninstall_service(state: State<'_, AppState>) -> Result<Value, String> {
+    if state.core_tun.load(Ordering::Acquire) {
+        graceful_disable_tun(&state).await;
+    }
+    if state.kernel.lock().unwrap().is_service_managed() {
+        state.kernel.lock().unwrap().stop();
+    } else {
+        let _ = service_ipc::stop_core().await;
+    }
+    service_ipc::run_elevated_service_cmd("uninstall")?;
+    for _ in 0..17 {
+        if service_ipc::ping().await.is_none() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    }
+    Ok(service_status().await)
+}
+
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 struct RelaunchResult {
@@ -657,6 +755,13 @@ async fn update_settings(
     state: State<'_, AppState>,
     patch: Value,
 ) -> Result<Value, String> {
+    let want_tun_online = patch.get("tun").and_then(Value::as_bool) == Some(true)
+        && state.online.load(Ordering::Acquire);
+    let service_ready_for_tun = if want_tun_online && !elevation::is_elevated() {
+        service_ipc::ping().await.is_some()
+    } else {
+        false
+    };
     let log_level_live: Option<String>;
     {
         let mut saved = state.settings.lock().unwrap();
@@ -730,8 +835,8 @@ async fn update_settings(
             )?;
         }
         if let Some(value) = patch.get("tun").and_then(Value::as_bool) {
-            if value && online && !elevation::is_elevated() {
-                return Err("needs_elevation".into());
+            if value && online && !elevation::is_elevated() && !service_ready_for_tun {
+                return Err("needs_service".into());
             }
             settings.tun = value;
         }
@@ -1228,6 +1333,9 @@ pub fn run() {
             set_mode,
             get_settings,
             elevation_status,
+            service_status,
+            install_service,
+            uninstall_service,
             relaunch_as_admin,
             update_settings,
             set_chain,
@@ -1241,19 +1349,26 @@ pub fn run() {
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 let state = window.state::<AppState>();
-                if state.settings.lock().unwrap().close_to_tray && window.hide().is_ok() {
+                if window.label() == "main" && state.settings.lock().unwrap().close_to_tray {
                     api.prevent_close();
+                    let _ = window.destroy();
                 }
             }
         })
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
-        .run(|app, event| {
-            if matches!(event, tauri::RunEvent::Exit) {
+        .run(|app, event| match event {
+            tauri::RunEvent::ExitRequested { api, code, .. } => {
+                if code.is_none() && !app.state::<AppState>().exiting.load(Ordering::Acquire) {
+                    api.prevent_exit();
+                }
+            }
+            tauri::RunEvent::Exit => {
                 let state = app.state::<AppState>();
                 state.exiting.store(true, Ordering::Release);
                 shutdown_all(&state);
             }
+            _ => {}
         });
 }
 

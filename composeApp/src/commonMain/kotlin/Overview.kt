@@ -31,11 +31,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
-import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.layout.ContentScale
-import kotlin.io.encoding.Base64
-import kotlin.io.encoding.ExperimentalEncodingApi
-import org.jetbrains.skia.Image as SkiaImage
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
@@ -99,7 +95,6 @@ private fun formatUptime(seconds: Long): String {
 
 private val flagBitmapCache = mutableMapOf<String, ImageBitmap>()
 
-@OptIn(ExperimentalEncodingApi::class)
 @Composable
 private fun CountryFlagIcon(
     code: String,
@@ -111,9 +106,8 @@ private fun CountryFlagIcon(
 
     LaunchedEffect(key) {
         if (bitmap == null) {
-            runCatching {
-                val b64 = loadSvgPngBase64("./flags/$key.svg", 128)
-                val decoded = SkiaImage.makeFromEncoded(Base64.decode(b64)).toComposeImageBitmap()
+            val decoded = loadSvgFlag(key)
+            if (decoded != null) {
                 flagBitmapCache[key] = decoded
                 bitmap = decoded
             }

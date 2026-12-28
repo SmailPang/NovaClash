@@ -1,4 +1,9 @@
 fn main() {
+    let service_resource = std::path::Path::new("resources/novaclash-service.exe");
+    if !service_resource.exists() {
+        let _ = std::fs::create_dir_all("resources");
+        let _ = std::fs::write(service_resource, []);
+    }
     let windows = tauri_build::WindowsAttributes::new().app_manifest(
         r#"
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
@@ -17,7 +22,7 @@ fn main() {
   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
     <security>
       <requestedPrivileges>
-        <requestedExecutionLevel level="requireAdministrator" uiAccess="false" />
+        <requestedExecutionLevel level="asInvoker" uiAccess="false" />
       </requestedPrivileges>
     </security>
   </trustInfo>

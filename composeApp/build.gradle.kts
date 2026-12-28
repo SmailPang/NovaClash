@@ -18,13 +18,13 @@ kotlin {
     sourceSets {
         commonMain.dependencies {
             implementation("org.jetbrains.compose.components:components-resources:1.13.0")
-        }
-        wasmJsMain.dependencies {
             implementation("org.jetbrains.compose.foundation:foundation:1.13.0")
             implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")
             for (artifact in listOf("miuix-ui", "miuix-preference", "miuix-icons-symbol", "miuix-squircle", "miuix-glass", "miuix-blur")) {
                 implementation("top.yukonga.miuix.kmp:$artifact:0.9.5-rc06")
             }
+        }
+        wasmJsMain.dependencies {
             npm("yaml", "2.9.1")
         }
     }

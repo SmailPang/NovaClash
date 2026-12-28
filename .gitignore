@@ -44,6 +44,7 @@ plugins/
 # Large runtime binaries (place manually in src-tauri/resources/ before building)
 src-tauri/resources/mihomo.exe
 src-tauri/resources/mihomo
+src-tauri/resources/novaclash-service.exe
 src-tauri/resources/geoip.metadb
 src-tauri/resources/GeoSite.dat
 src-tauri/resources/Country.mmdb

@@ -31,7 +31,7 @@ private external fun stringify(v: JsAny?): String
 }""")
 private external fun parseLink(raw: String): String
 
-fun subscriptionLink(input: String): JsonObject {
+actual fun subscriptionLink(input: String): JsonObject {
     val link = parseLink(input)
     require(link.isNotEmpty()) { "请输入有效的 HTTP(S) 订阅或 Clash 分享链接" }
     return Json.parseToJsonElement(link).jsonObject
@@ -58,7 +58,7 @@ fun subscriptionLink(input: String): JsonObject {
 }""")
 private external fun fetchJs(url: String, ok: (String) -> Unit, fail: (String) -> Unit)
 
-suspend fun download(url: String) = asyncString { ok, fail -> fetchJs(url, ok, fail) }
+actual suspend fun download(url: String): String = asyncString { ok, fail -> fetchJs(url, ok, fail) }
 
 @JsFun("""s => { try { return decodeURIComponent(s); } catch { return ''; } }""")
 private external fun decoded(s: String): String
@@ -70,7 +70,7 @@ private fun unwrap(source: String): String {
     }.getOrDefault(source)
 }
 
-fun previewProfile(id: String, name: String, url: String, body: String): JsonObject {
+actual fun previewProfile(id: String, name: String, url: String, body: String): JsonObject {
     val source = unwrap(body).trim().removePrefix("\uFEFF")
     val nodes = linkedMapOf<String, JsonElement>()
     val lines = source.lines().map { it.trim() }.filter { it.isNotBlank() && !it.startsWith("#") }

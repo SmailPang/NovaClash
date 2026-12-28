@@ -24,6 +24,14 @@ pub(crate) fn show(app: &tauri::AppHandle) {
         let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();
+    } else if let Some(cfg) = app.config().app.windows.first() {
+        if let Ok(builder) = tauri::WebviewWindowBuilder::from_config(app, cfg) {
+            if let Ok(window) = builder.build() {
+                let _ = window.center();
+                let _ = window.show();
+                let _ = window.set_focus();
+            }
+        }
     }
 }
 
@@ -81,7 +89,12 @@ pub fn install(app: &App) -> tauri::Result<()> {
                 let _ = stop_kernel(app.state::<AppState>()).await;
             });
         }
-        "quit" => app.exit(0),
+        "quit" => {
+            app.state::<AppState>()
+                .exiting
+                .store(true, std::sync::atomic::Ordering::Release);
+            app.exit(0);
+        }
         action => crate::shortcuts::dispatch(app, action),
     })
     .build(app)?;

@@ -1,0 +1,171 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    name: Build Windows (NSIS + Portable)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup JDK 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - name: Download Mihomo core and Geo databases
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $resDir = Join-Path $PWD "src-tauri\resources"
+          New-Item -ItemType Directory -Force -Path $resDir | Out-Null
+
+          $headers = @{ 'User-Agent' = 'NovaClash-Release-CI' }
+          if ($env:GH_TOKEN) { $headers['Authorization'] = "Bearer $env:GH_TOKEN" }
+
+          $release = Invoke-RestMethod -Uri "https://api.github.com/repos/MetaCubeX/mihomo/releases/latest" -Headers $headers
+          $asset = $release.assets | Where-Object { $_.name -match '^mihomo-windows-amd64-compatible-v.*\.zip$' } | Select-Object -First 1
+          if (-not $asset) {
+            throw "Could not find mihomo-windows-amd64-compatible zip asset in latest release"
+          }
+          $tmpZip = Join-Path $env:TEMP "mihomo.zip"
+          $tmpExtract = Join-Path $env:TEMP "mihomo-extract"
+          Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $tmpZip -Headers $headers
+          if (Test-Path $tmpExtract) { Remove-Item -Recurse -Force $tmpExtract }
+          Expand-Archive -Path $tmpZip -DestinationPath $tmpExtract -Force
+          $exe = Get-ChildItem -Path $tmpExtract -Filter "*.exe" -Recurse | Select-Object -First 1
+          if (-not $exe) { throw "No .exe found inside mihomo zip" }
+          Copy-Item -Path $exe.FullName -Destination (Join-Path $resDir "mihomo.exe") -Force
+
+          Invoke-WebRequest -Uri "https://github.com/MetaCubeX/meta-rules-dat/releases/latest/download/geoip.metadb" -OutFile (Join-Path $resDir "geoip.metadb") -Headers $headers
+          Invoke-WebRequest -Uri "https://github.com/MetaCubeX/meta-rules-dat/releases/latest/download/geosite.dat" -OutFile (Join-Path $resDir "GeoSite.dat") -Headers $headers
+
+          Get-ChildItem $resDir | Format-Table Name, Length
+
+      - name: Build novaclash-service.exe
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cargo build --release --manifest-path src-tauri/Cargo.toml --bin novaclash-service
+          Copy-Item -Path "src-tauri\target\release\novaclash-service.exe" -Destination "src-tauri\resources\novaclash-service.exe" -Force
+
+      - name: Build Compose Wasm frontend (syncDist)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          .\gradlew.bat syncDist --no-daemon
+
+      - name: Run Rust unit tests (with Common-Controls v6 manifest)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $jsonLines = cargo test --manifest-path src-tauri/Cargo.toml --lib --no-run --message-format=json
+          $testExe = $jsonLines | ForEach-Object {
+            try { $_ | ConvertFrom-Json } catch { $null }
+          } | Where-Object { $_.reason -eq 'compiler-artifact' -and $_.profile.test -eq $true -and $_.executable } | Select-Object -ExpandProperty executable -Last 1
+
+          if (-not $testExe) {
+            throw "Failed to locate compiled Rust unit test binary"
+          }
+
+          $mt = Get-ChildItem -Path "C:\Program Files (x86)\Windows Kits\10\bin" -Filter "mt.exe" -Recurse -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -match '\\x64\\mt\.exe$' } |
+            Sort-Object FullName -Descending |
+            Select-Object -First 1
+
+          if ($mt) {
+            $manifestPath = Join-Path $env:TEMP "comctl6.manifest"
+            @'
+          <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+          <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+            <dependency>
+              <dependentAssembly>
+                <assemblyIdentity type="win32" name="Microsoft.Windows.Common-Controls" version="6.0.0.0" processorArchitecture="*" publicKeyToken="6595b64144ccf1df" language="*"/>
+              </dependentAssembly>
+            </dependency>
+          </assembly>
+          '@ | Set-Content -Path $manifestPath -Encoding UTF8
+            & $mt.FullName -nologo -manifest $manifestPath -outputresource:"$testExe;1"
+            if ($LASTEXITCODE -ne 0) { throw "mt.exe failed with exit code $LASTEXITCODE" }
+          }
+
+          & $testExe
+          if ($LASTEXITCODE -ne 0) { throw "Rust unit tests failed with exit code $LASTEXITCODE" }
+
+      - name: Install Tauri CLI
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cargo install tauri-cli --locked
+
+      - name: Build Tauri NSIS installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cargo tauri build --bundles nsis
+
+      - name: Assemble Portable ZIP and collect release assets
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = if ($env:GITHUB_REF_NAME -and $env:GITHUB_REF_NAME.StartsWith('v')) {
+            $env:GITHUB_REF_NAME.TrimStart('v')
+          } else {
+            (Get-Content "src-tauri\tauri.conf.json" -Raw | ConvertFrom-Json).version
+          }
+
+          $outDir = Join-Path $PWD "release-assets"
+          $portableDir = Join-Path $env:TEMP "NovaClash-Portable"
+          $portableRes = Join-Path $portableDir "resources"
+          if (Test-Path $outDir) { Remove-Item -Recurse -Force $outDir }
+          if (Test-Path $portableDir) { Remove-Item -Recurse -Force $portableDir }
+          New-Item -ItemType Directory -Force -Path $outDir, $portableRes | Out-Null
+
+          Copy-Item -Path "src-tauri\target\release\novaclash.exe" -Destination (Join-Path $portableDir "NovaClash.exe") -Force
+          Copy-Item -Path "src-tauri\resources\mihomo.exe" -Destination $portableRes -Force
+          Copy-Item -Path "src-tauri\resources\novaclash-service.exe" -Destination $portableRes -Force
+          Copy-Item -Path "src-tauri\resources\geoip.metadb" -Destination $portableRes -Force
+          Copy-Item -Path "src-tauri\resources\GeoSite.dat" -Destination $portableRes -Force
+          New-Item -ItemType File -Path (Join-Path $portableDir ".portable") -Force | Out-Null
+
+          $zipPath = Join-Path $outDir "NovaClash_${version}_x64-portable.zip"
+          Compress-Archive -Path "$portableDir\*" -DestinationPath $zipPath -Force
+
+          Get-ChildItem -Path "src-tauri\target\release\bundle\nsis" -Filter "*.exe" | ForEach-Object {
+            Copy-Item -Path $_.FullName -Destination $outDir -Force
+          }
+
+          Get-ChildItem $outDir | Format-Table Name, Length
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: NovaClash-Windows
+          path: release-assets/*
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release-assets/*
+          generate_release_notes: true

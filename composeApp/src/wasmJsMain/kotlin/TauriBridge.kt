@@ -1,15 +1,24 @@
-@file:OptIn(ExperimentalWasmJsInterop::class)
+@file:OptIn(ExperimentalWasmJsInterop::class, ExperimentalEncodingApi::class)
 
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.toComposeImageBitmap
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.json.*
+import org.jetbrains.skia.Image as SkiaImage
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+import kotlin.io.encoding.Base64
+import kotlin.io.encoding.ExperimentalEncodingApi
 
 @JsFun("() => typeof window.__TAURI_INTERNALS__?.invoke === 'function'")
-external fun isDesktop(): Boolean
+private external fun isDesktopJs(): Boolean
+
+actual fun isDesktop(): Boolean = isDesktopJs()
 
 @JsFun("() => window.__TAURI_INTERNALS__?.metadata?.currentWindow?.label || ''")
-external fun currentWindowLabel(): String
+private external fun currentWindowLabelJs(): String
+
+actual fun currentWindowLabel(): String = currentWindowLabelJs()
 
 @JsFun("""(cmd, argsJson, ok, fail) => {
     Promise.resolve().then(() => window.__TAURI_INTERNALS__.invoke(cmd, JSON.parse(argsJson)))
@@ -22,7 +31,7 @@ suspend fun asyncString(start: ((String) -> Unit, (String) -> Unit) -> Unit) =
         start({ if (c.isActive) c.resume(it) }, { if (c.isActive) c.resumeWithException(IllegalStateException(it)) })
     }
 
-suspend fun invoke(cmd: String, args: JsonObject = emptyObject): JsonElement {
+actual suspend fun invoke(cmd: String, args: JsonObject): JsonElement {
     check(isDesktop())
     return Json.parseToJsonElement(asyncString { ok, fail -> invokeJs(cmd, args.toString(), ok, fail) })
 }
@@ -42,7 +51,7 @@ suspend fun invoke(cmd: String, args: JsonObject = emptyObject): JsonElement {
 }""")
 private external fun pickJs(ok: (String) -> Unit, fail: (String) -> Unit)
 
-suspend fun pickYaml(): JsonObject? {
+actual suspend fun pickYaml(): JsonObject? {
     if (isDesktop()) {
         return invoke("pick_file", obj("kind" to JsonPrimitive("yaml"))) as? JsonObject
     }
@@ -128,7 +137,7 @@ private external fun pickImageJs(ok: (String) -> Unit, fail: (String) -> Unit)
 }""")
 private external fun resizeDataUrlImageJs(dataUrl: String, name: String, ok: (String) -> Unit, fail: (String) -> Unit)
 
-suspend fun pickImage(): JsonObject? {
+actual suspend fun pickImage(): JsonObject? {
     if (isDesktop()) {
         val raw = invoke("pick_file", obj("kind" to JsonPrimitive("image"))) as? JsonObject ?: return null
         val name = raw.text("name")
@@ -165,7 +174,7 @@ suspend fun pickImage(): JsonObject? {
 }""")
 private external fun pickPluginJs(ok: (String) -> Unit, fail: (String) -> Unit)
 
-suspend fun pickPluginFile(): JsonObject? {
+actual suspend fun pickPluginFile(): JsonObject? {
     if (isDesktop()) {
         return invoke("pick_file", obj("kind" to JsonPrimitive("plugin"))) as? JsonObject
     }
@@ -184,7 +193,9 @@ suspend fun pickPluginFile(): JsonObject? {
     document.body.removeChild(a);
     setTimeout(() => URL.revokeObjectURL(url), 1000);
 }""")
-external fun downloadTextFile(filename: String, content: String)
+private external fun downloadTextFileJs(filename: String, content: String)
+
+actual fun downloadTextFile(filename: String, content: String) = downloadTextFileJs(filename, content)
 
 @JsFun("""(ok, fail) => {
     const el = document.createElement('input');
@@ -202,7 +213,7 @@ external fun downloadTextFile(filename: String, content: String)
 }""")
 private external fun pickBackupJs(ok: (String) -> Unit, fail: (String) -> Unit)
 
-suspend fun pickBackupFile(): String {
+actual suspend fun pickBackupFile(): String {
     if (isDesktop()) {
         val raw = invoke("pick_file", obj("kind" to JsonPrimitive("backup"))) as? JsonObject ?: return ""
         return raw.text("text")
@@ -232,20 +243,40 @@ suspend fun pickBackupFile(): String {
 }""")
 private external fun loadSvgPngJs(url: String, size: Int, ok: (String) -> Unit, fail: (String) -> Unit)
 
-suspend fun loadSvgPngBase64(url: String, size: Int = 128): String =
-    asyncString { ok, fail -> loadSvgPngJs(url, size, ok, fail) }
+actual fun decodeBase64Image(base64: String): ImageBitmap? {
+    if (base64.isBlank()) return null
+    return runCatching {
+        SkiaImage.makeFromEncoded(Base64.decode(base64)).toComposeImageBitmap()
+    }.getOrNull()
+}
+
+actual suspend fun loadSvgFlag(code: String): ImageBitmap? {
+    val key = code.lowercase().ifBlank { "cn" }
+    return runCatching {
+        val b64 = asyncString { ok, fail -> loadSvgPngJs("./flags/$key.svg", 128, ok, fail) }
+        decodeBase64Image(b64)
+    }.getOrNull()
+}
 
 @JsFun("""key => { try { return localStorage.getItem(key) || ''; } catch { return ''; } }""")
-external fun readLocal(key: String): String
+private external fun readLocalJs(key: String): String
+
+actual fun readLocal(key: String): String = readLocalJs(key)
 
 @JsFun("""(key,value) => { try { localStorage.setItem(key,value); return true; } catch { return false; } }""")
-external fun writeLocal(key: String, value: String): Boolean
+private external fun writeLocalJs(key: String, value: String): Boolean
+
+actual fun writeLocal(key: String, value: String): Boolean = writeLocalJs(key, value)
 
 @JsFun("() => crypto.randomUUID()")
-external fun newId(): String
+private external fun newIdJs(): String
+
+actual fun newId(): String = newIdJs()
 
 @JsFun("() => Math.floor(Date.now() / 1000)")
-external fun nowEpochSeconds(): Double
+private external fun nowEpochSecondsJs(): Double
+
+actual fun nowEpochSeconds(): Double = nowEpochSecondsJs()
 
 @JsFun("""sec => {
     if (!sec || sec <= 0) return '长期有效';
@@ -253,7 +284,9 @@ external fun nowEpochSeconds(): Double
     const p = n => String(n).padStart(2, '0');
     return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
 }""")
-external fun formatDate(sec: Double): String
+private external fun formatDateJs(sec: Double): String
+
+actual fun formatDate(sec: Double): String = formatDateJs(sec)
 
 @JsFun("""sec => {
     if (!sec || sec <= 0) return '未更新';
@@ -267,4 +300,6 @@ external fun formatDate(sec: Double): String
     if (days <= 30) return days + '天前';
     return '大于30天';
 }""")
-external fun formatRelativeTime(sec: Double): String
+private external fun formatRelativeTimeJs(sec: Double): String
+
+actual fun formatRelativeTime(sec: Double): String = formatRelativeTimeJs(sec)

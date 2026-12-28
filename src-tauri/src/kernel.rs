@@ -30,6 +30,8 @@ pub struct Kernel {
     started: Option<std::time::Instant>,
     child: Option<Child>,
     control: Option<Control>,
+    service_managed: bool,
+    service_pid: Option<u32>,
     #[cfg(windows)]
     job: Option<std::os::windows::io::OwnedHandle>,
 }
@@ -40,6 +42,8 @@ impl Default for Kernel {
             child: None,
             started: None,
             control: None,
+            service_managed: false,
+            service_pid: None,
             #[cfg(windows)]
             job: None,
         }
@@ -48,6 +52,22 @@ impl Default for Kernel {
 
 impl Kernel {
     pub fn status(&mut self) -> KernelStatus {
+        if self.service_managed {
+            let alive = self.service_pid.is_some();
+            if !alive {
+                self.started = None;
+                self.control = None;
+                self.service_managed = false;
+            }
+            return KernelStatus {
+                uptime: self.started.map(|start| start.elapsed().as_secs()),
+                running: alive,
+                core_running: alive,
+                mixed_port: 0,
+                pid: self.service_pid,
+                api: self.control.as_ref().map(|control| control.base.clone()),
+            };
+        }
         let alive = match self.child.as_mut() {
             Some(child) => matches!(child.try_wait(), Ok(None)),
             None => false,
@@ -68,10 +88,50 @@ impl Kernel {
     }
 
     pub fn control(&self) -> Option<&Control> {
-        if self.child.is_some() {
+        if self.child.is_some() || (self.service_managed && self.service_pid.is_some()) {
             self.control.as_ref()
         } else {
             None
+        }
+    }
+
+    pub fn is_service_managed(&self) -> bool {
+        self.service_managed
+    }
+
+    /// Prepares directories, seeds GeoIP/GeoSite data, and parses control settings
+    /// before launching `mihomo.exe` via `novaclash-service.exe`.
+    pub fn prepare_service_start(
+        &mut self,
+        binary: &Path,
+        work_dir: &Path,
+        config: &Path,
+    ) -> Result<Control, String> {
+        self.stop();
+
+        if !binary.is_file() {
+            return Err(format!("core not found: {}", binary.display()));
+        }
+        std::fs::create_dir_all(work_dir).map_err(|error| error.to_string())?;
+        seed_geodata(binary, work_dir);
+        read_control(config)
+    }
+
+    /// Marks the kernel as running under `novaclash-service.exe`.
+    pub fn attach_service(&mut self, pid: u32, control: Control) {
+        self.service_managed = true;
+        self.service_pid = Some(pid);
+        self.started = Some(std::time::Instant::now());
+        self.control = Some(control);
+    }
+
+    /// Clears service-managed state when the service reports the core has exited.
+    pub fn mark_service_stopped(&mut self) {
+        if self.service_managed {
+            self.service_managed = false;
+            self.service_pid = None;
+            self.started = None;
+            self.control = None;
         }
     }
 
@@ -136,10 +196,16 @@ impl Kernel {
     }
 
     pub fn stop(&mut self) {
+        if self.service_managed {
+            self.service_managed = false;
+            self.service_pid = None;
+            let _ = crate::service_ipc::stop_core_blocking();
+        }
         if let Some(mut child) = self.child.take() {
             let _ = child.kill();
             let _ = child.wait();
         }
+        self.started = None;
         self.control = None;
         #[cfg(windows)]
         { self.job = None; }

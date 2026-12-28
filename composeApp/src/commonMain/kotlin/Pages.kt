@@ -497,6 +497,36 @@ fun SettingsPage(app: ClashStore, subpage: String?, onNavigate: (String) -> Unit
     }
     if (subpage == "备份与恢复") LocalBackup(app, enabled)
     if (subpage == "资源管理") ProvidersSection(app, enabled)
+    if (subpage == "虚拟网卡 TUN") {
+        val serviceStatusText = when {
+            app.serviceRunning -> "已运行"
+            app.serviceInstalled -> "已安装未运行"
+            else -> "未安装"
+        }
+        SmallTitle("系统服务")
+        AdaptiveCard(Modifier.fillMaxWidth()) {
+            BasicComponent(
+                title = "服务状态",
+                summary = serviceStatusText
+            )
+            if (!app.serviceRunning) {
+                SuperArrow(
+                    title = "安装系统服务",
+                    summary = "安装后开启虚拟网卡无需再次弹出管理员确认",
+                    enabled = !app.busy,
+                    onClick = { app.installService() }
+                )
+            }
+            if (app.serviceInstalled) {
+                SuperArrow(
+                    title = "卸载系统服务",
+                    summary = "停止并移除 NovaClash 系统服务",
+                    enabled = !app.busy,
+                    onClick = { app.uninstallService() }
+                )
+            }
+        }
+    }
     for (section in sections(subpage, settings)) {
         SmallTitle(section.title)
         AdaptiveCard(Modifier.fillMaxWidth()) {
