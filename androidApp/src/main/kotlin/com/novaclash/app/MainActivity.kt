@@ -128,11 +128,25 @@ class MainActivity : ComponentActivity() {
             } ?: return false
 
             return withContext(Dispatchers.IO) {
+                val bytes = content.toByteArray(StandardCharsets.UTF_8)
                 runCatching {
-                    contentResolver.openOutputStream(uri)?.use { out ->
-                        out.write(content.toByteArray(StandardCharsets.UTF_8))
-                    } ?: return@runCatching false
-                    true
+                    val out = contentResolver.openOutputStream(uri, "wt")
+                        ?: contentResolver.openOutputStream(uri)
+                    if (out != null) {
+                        out.use {
+                            it.write(bytes)
+                            it.flush()
+                        }
+                        true
+                    } else {
+                        contentResolver.openFileDescriptor(uri, "wt")?.use { pfd ->
+                            java.io.FileOutputStream(pfd.fileDescriptor).use { fos ->
+                                fos.write(bytes)
+                                fos.flush()
+                            }
+                            true
+                        } ?: false
+                    }
                 }.getOrDefault(false)
             }
         }

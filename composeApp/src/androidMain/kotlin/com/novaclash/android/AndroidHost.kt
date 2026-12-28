@@ -126,9 +126,15 @@ object AndroidBackend {
 
         backendScope.launch {
             runCatching { seedGeoAssets(appCtx) }
-                .onFailure { Log.w(TAG, "Failed to seed geo assets", it) }
+                .onFailure {
+                    Log.w(TAG, "Failed to seed geo assets", it)
+                    appendLogLine("seedGeoAssets failed: ${it.message}", "error")
+                }
             runCatching { ensureBackgroundCoreRunning() }
-                .onFailure { Log.w(TAG, "Failed to start background mihomo", it) }
+                .onFailure {
+                    Log.w(TAG, "Failed to start background mihomo", it)
+                    appendLogLine("ensureBackgroundCoreRunning failed: ${it.message}", "error")
+                }
         }
     }
 
@@ -428,6 +434,7 @@ object AndroidBackend {
         val bin = mihomoBinary()
         if (!bin.exists()) {
             startupError = "未找到内核二进制文件 libmihomo.so"
+            appendLogLine("mihomo binary missing at ${bin.absolutePath}", "error")
             return@withLock
         }
         val dataDir = mihomoDir()
@@ -812,6 +819,7 @@ object AndroidBackend {
             require(name.isNotBlank()) { "节点名不能为空" }
             if (!isCoreAlive()) {
                 runCatching { ensureBackgroundCoreRunning() }
+                    .onFailure { appendLogLine("test_delay ensureCore failed: ${it.message}", "error") }
             }
             val timeout = loadSettings().jInt("delayTimeout", 5000).coerceIn(1000, 15000)
             val encodedName = URLEncoder.encode(name, "UTF-8").replace("+", "%20")
@@ -1041,14 +1049,24 @@ object AndroidBackend {
         }
 
         "export_logs" -> {
+            val bin = runCatching { mihomoBinary() }.getOrNull()
+            val dir = runCatching { mihomoDir() }.getOrNull()
+            val header = listOf(
+                "[diag] abis=${android.os.Build.SUPPORTED_ABIS.joinToString(",")}",
+                "[diag] coreAlive=${isCoreAlive()} vpnActive=${isVpnActive()} bgAlive=${isBgProcessAlive()} startupError=$startupError",
+                "[diag] bin=${bin?.absolutePath} exists=${bin?.exists()} len=${bin?.length()}",
+                "[diag] geoip.metadb=${dir?.let { File(it, "geoip.metadb").length() }} GeoSite.dat=${dir?.let { File(it, "GeoSite.dat").length() }}",
+                "[diag] activeSub=${activeSubId()}",
+            )
             val lines = synchronized(logLock) {
                 logBuffer.map { "[${it.jText("level")}] ${it.jText("message")}" }
             }
-            val content = lines.joinToString("\n")
+            val allLines = header + lines
+            val content = allLines.joinToString("\n") + "\n"
             val saved = activityBridge?.saveDocument("novaclash-logs.txt", content) == true
             buildJsonObject {
                 put("saved", saved)
-                put("lines", lines.size)
+                put("lines", allLines.size)
             }
         }
 
