@@ -480,6 +480,7 @@ object AndroidBackend {
             connectTimeout = timeoutMs
             readTimeout = timeoutMs
             setRequestProperty("Accept", "application/json")
+            setRequestProperty("Connection", "close")
             if (body != null) {
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json; charset=utf-8")
@@ -795,6 +796,9 @@ object AndroidBackend {
         "test_delay" -> {
             val name = args.jText("name")
             require(name.isNotBlank()) { "节点名不能为空" }
+            if (!isCoreAlive()) {
+                runCatching { ensureBackgroundCoreRunning() }
+            }
             val timeout = loadSettings().jInt("delayTimeout", 5000).coerceIn(1000, 15000)
             val encodedName = URLEncoder.encode(name, "UTF-8").replace("+", "%20")
             val testUrl = URLEncoder.encode("https://www.gstatic.com/generate_204", "UTF-8")
@@ -804,7 +808,8 @@ object AndroidBackend {
                     "/proxies/$encodedName/delay?timeout=$timeout&url=$testUrl",
                     timeoutMs = timeout + 2000
                 )
-            } catch (_: Throwable) {
+            } catch (t: Throwable) {
+                appendLogLine("test_delay($name) failed: ${t.message}", "warning")
                 error("测速超时")
             }
             val obj = runCatching { json.parseToJsonElement(raw).jsonObject }.getOrNull()

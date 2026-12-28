@@ -1819,10 +1819,12 @@ fun Profiles(app: ClashStore) {
             val isUpdating = app.updatingProfileId == id
 
             val mobileCard = isMobile()
+            var cardBounds by remember { mutableStateOf(Rect.Zero) }
             Box(Modifier.fillMaxWidth()) {
                 AdaptiveCard(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .onGloballyPositioned { cardBounds = it.boundsInWindow() }
                         .then(
                             if (mobileCard) {
                                 Modifier.pointerInput(id, active, app.busy) {
@@ -1922,17 +1924,21 @@ fun Profiles(app: ClashStore) {
                     }
                 }
 
-                var ctxAnchorBounds by remember { mutableStateOf(Rect.Zero) }
+                val touchWindowX = cardBounds.left + contextMenuPos.x
+                val touchWindowY = cardBounds.top + contextMenuPos.y
+                val pressBounds = if (cardBounds != Rect.Zero) {
+                    Rect(touchWindowX, touchWindowY, touchWindowX + 1f, touchWindowY + 1f)
+                } else Rect.Zero
+                val alignEnd = cardBounds.width > 0f && contextMenuPos.x > cardBounds.width * 0.55f
                 Box(
                     modifier = Modifier
                         .offset { IntOffset(contextMenuPos.x.roundToInt(), contextMenuPos.y.roundToInt()) }
                         .size(1.dp)
-                        .onGloballyPositioned { ctxAnchorBounds = it.boundsInWindow() }
                 ) {
                     AdaptiveCascadingListPopup(
                         show = contextMenuId == id,
-                        alignment = PopupPositionProvider.Align.Start,
-                        anchorBounds = ctxAnchorBounds,
+                        alignment = if (alignEnd) PopupPositionProvider.Align.End else PopupPositionProvider.Align.Start,
+                        anchorBounds = pressBounds,
                         onDismissRequest = { contextMenuId = null },
                         entries = listOf(
                             DropdownEntry(

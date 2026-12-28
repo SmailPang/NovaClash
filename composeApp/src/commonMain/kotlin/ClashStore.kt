@@ -863,7 +863,7 @@ class ClashStore(private val scope: CoroutineScope) {
     fun testGroup(names: List<String>) {
         if (names.isEmpty()) return
         scope.launch {
-            val limiter = Semaphore(10)
+            val limiter = Semaphore(if (isMobile()) 4 else 10)
             names.forEach { delays[it] = "..." }
             names.forEach { name ->
                 launch {

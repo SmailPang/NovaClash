@@ -94,11 +94,7 @@ fun ProxyPage(app: ClashStore) {
                         Column(Modifier.fillMaxWidth()) {
                             HorizontalDivider()
                             BoxWithConstraints(Modifier.fillMaxWidth().padding(12.dp)) {
-                                val cols = when {
-                                    maxWidth >= 640.dp -> 3
-                                    maxWidth >= 380.dp -> 2
-                                    else -> 1
-                                }
+                                val cols = if (maxWidth >= 640.dp) 3 else 2
                                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     members.chunked(cols).forEach { rowItems ->
                                         Row(
