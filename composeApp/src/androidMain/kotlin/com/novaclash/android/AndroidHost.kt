@@ -1099,7 +1099,7 @@ object AndroidBackend {
             JsonPrimitive(saved)
         }
 
-        "check_update" -> checkUpdateInternal()
+        "check_update" -> withContext(Dispatchers.IO) { checkUpdateInternal() }
 
         "download_update" -> startUpdateDownloadInternal(
             url = args.jText("url"),
