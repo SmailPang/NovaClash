@@ -266,7 +266,7 @@ private val aboutMarkdown = """
 
 ## 版本与技术栈
 
-- **应用版本**：`v0.1.0-rc9`
+- **应用版本**：`v0.1.0-rc10`
 - **代理内核**：`Mihomo (Clash.Meta)`
 - **桌面框架**：`Tauri v2` · `Compose Multiplatform`
 - **界面组件**：`Miuix 0.9.5-rc06`
@@ -434,7 +434,7 @@ private fun sections(page: String?, settings: JsonObject): List<Section> = when 
                 Link("高级配置", "网络、DNS、虚拟网卡、域名嗅探与时间同步")
             )
         )
-        add(Section("其他", Link("免责声明", "使用说明、隐私与责任"), Link("关于", "NovaClash v0.1.0-rc9")))
+        add(Section("其他", Link("免责声明", "使用说明、隐私与责任"), Link("关于", "NovaClash v0.1.0-rc10")))
     }
     "外观与主题" -> listOf(
         Section("显示",
@@ -602,8 +602,8 @@ fun SettingsPage(app: ClashStore, subpage: String?, onNavigate: (String) -> Unit
         val updateSummary = when {
             app.checkingUpdate -> "正在检查 GitHub 最新版本…"
             hasUpdate -> "发现新版本 v${info?.text("latestVersion").orEmpty()}，点击查看与下载"
-            info != null -> "当前已是最新版本 (v${info.text("currentVersion").ifBlank { "0.1.0-rc9" }})"
-            else -> "当前版本 v0.1.0-rc9，点击检查更新"
+            info != null -> "当前已是最新版本 (v${info.text("currentVersion").ifBlank { "0.1.0-rc10" }})"
+            else -> "当前版本 v0.1.0-rc10，点击检查更新"
         }
         SmallTitle("应用更新")
         AdaptiveCard(Modifier.fillMaxWidth()) {

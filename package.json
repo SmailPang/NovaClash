@@ -1,7 +1,7 @@
 {
   "name": "novaclash",
   "private": true,
-  "version": "0.1.0-rc7",
+  "version": "0.1.0-rc10",
   "scripts": {
     "dev": "gradlew.bat :composeApp:wasmJsBrowserDevelopmentRun --continuous",
     "build": "gradlew.bat syncDist",
