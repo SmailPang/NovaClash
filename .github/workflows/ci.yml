@@ -2,15 +2,8 @@ name: CI
 
 on:
   pull_request:
-    paths-ignore:
-      - 'docs/**'
-      - '**/*.md'
   push:
-    branches:
-      - main
-    paths-ignore:
-      - 'docs/**'
-      - '**/*.md'
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -20,131 +13,100 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+
 jobs:
-  rust-windows:
-    name: Rust check + tests (Windows)
-    runs-on: windows-latest
-    timeout-minutes: 40
+  changes:
+    name: Detect changes
+    runs-on: ubuntu-latest
+    outputs:
+      rust: ${{ steps.filter.outputs.rust }}
+      kotlin: ${{ steps.filter.outputs.kotlin }}
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            rust:
+              - 'src-tauri/**'
+              - '.github/workflows/ci.yml'
+            kotlin:
+              - 'composeApp/**'
+              - 'androidApp/**'
+              - 'gradle/**'
+              - '*.gradle.kts'
+              - 'gradle.properties'
+              - '.github/workflows/ci.yml'
 
-      - name: Setup Rust stable
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache Rust build artifacts
-        uses: Swatinem/rust-cache@v2
+  rust:
+    name: Rust tests (Windows)
+    needs: changes
+    if: needs.changes.outputs.rust == 'true' || github.event_name == 'workflow_dispatch'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri -> target
-
-      # Tauri embeds frontendDist (../dist) and validates
-      # bundle.resources paths at compile time. The real frontend is
-      # built in the wasm job and the Mihomo/Geo binaries are only
-      # downloaded in release.yml, so placeholders are enough here:
-      # CI never packages or runs them. This keeps the slow Compose
-      # Wasm production build off the Windows runner.
-      - name: Create placeholder frontend dist and bundle resources
+          cache-on-failure: true
+      # Tauri 校验 frontendDist 路径存在，占位即可；
+      # 两个 config 测试会真跑 mihomo 内核校验配置，所以下载真内核。
+      - name: Prepare dist and Mihomo core
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          New-Item -ItemType Directory -Force dist, src-tauri\resources | Out-Null
+          Set-Content dist\index.html "<!doctype html>"
+          New-Item -ItemType File -Force src-tauri\resources\novaclash-service.exe | Out-Null
+          $headers = @{ Authorization = "Bearer $env:GH_TOKEN" }
+          $rel = Invoke-RestMethod https://api.github.com/repos/MetaCubeX/mihomo/releases/latest -Headers $headers
+          $url = ($rel.assets | Where-Object name -match '^mihomo-windows-amd64-compatible-v.*\.zip$').browser_download_url
+          Invoke-WebRequest $url -OutFile $env:TEMP\mihomo.zip -Headers $headers
+          Expand-Archive $env:TEMP\mihomo.zip $env:TEMP\mihomo -Force
+          Copy-Item (Get-ChildItem $env:TEMP\mihomo -Filter *.exe -Recurse).FullName src-tauri\resources\mihomo.exe
+          Invoke-WebRequest https://github.com/MetaCubeX/meta-rules-dat/releases/latest/download/geoip.metadb -OutFile src-tauri\resources\geoip.metadb -Headers $headers
+          Invoke-WebRequest https://github.com/MetaCubeX/meta-rules-dat/releases/latest/download/geosite.dat -OutFile src-tauri\resources\GeoSite.dat -Headers $headers
+      # 一次编译同时覆盖 check（--all-targets 含两个 bin）和单测。
+      # 测试二进制需要 Common-Controls v6 manifest 才能启动，
+      # 处理方式同 release.yml。
+      - name: Build and run Rust tests
         shell: pwsh
         run: |
-          $ErrorActionPreference = 'Stop'
-          New-Item -ItemType Directory -Force -Path "dist", "src-tauri\resources" | Out-Null
-          Set-Content -Path "dist\index.html" -Value "<!doctype html><title>CI placeholder</title>" -Encoding UTF8
-          foreach ($name in @("mihomo.exe", "novaclash-service.exe", "geoip.metadb", "GeoSite.dat")) {
-            $path = Join-Path "src-tauri\resources" $name
-            if (-not (Test-Path $path)) { New-Item -ItemType File -Path $path | Out-Null }
-          }
-
-      - name: Cargo check (all targets)
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          cargo check --manifest-path src-tauri/Cargo.toml --all-targets
-
-      # Same Common-Controls v6 manifest workaround as release.yml:
-      # the test binary links Tauri/Win32 controls and fails to start
-      # without the v6 manifest embedded.
-      - name: Run Rust unit tests (with Common-Controls v6 manifest)
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $jsonLines = cargo test --manifest-path src-tauri/Cargo.toml --lib --no-run --message-format=json
-          $testExe = $jsonLines | ForEach-Object {
-            try { $_ | ConvertFrom-Json } catch { $null }
-          } | Where-Object { $_.reason -eq 'compiler-artifact' -and $_.profile.test -eq $true -and $_.executable } | Select-Object -ExpandProperty executable -Last 1
-
-          if (-not $testExe) {
-            throw "Failed to locate compiled Rust unit test binary"
-          }
-
-          $mt = Get-ChildItem -Path "C:\Program Files (x86)\Windows Kits\10\bin" -Filter "mt.exe" -Recurse -ErrorAction SilentlyContinue |
-            Where-Object { $_.FullName -match '\\x64\\mt\.exe$' } |
-            Sort-Object FullName -Descending |
-            Select-Object -First 1
-
+          $json = cargo test --manifest-path src-tauri/Cargo.toml --all-targets --no-run --message-format=json
+          if ($LASTEXITCODE -ne 0) { throw "cargo test build failed" }
+          $exe = $json | ForEach-Object { try { $_ | ConvertFrom-Json } catch {} } |
+            Where-Object { $_.reason -eq 'compiler-artifact' -and $_.profile.test -and $_.executable -and $_.target.name -eq 'novaclash_lib' } |
+            Select-Object -ExpandProperty executable -Last 1
+          if (-not $exe) { throw "test binary not found" }
+          $mt = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin" -Filter mt.exe -Recurse |
+            Where-Object FullName -match '\\x64\\mt\.exe$' | Sort-Object FullName -Descending | Select-Object -First 1
           if ($mt) {
-            $manifestPath = Join-Path $env:TEMP "comctl6.manifest"
-            $manifestXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0"><dependency><dependentAssembly><assemblyIdentity type="win32" name="Microsoft.Windows.Common-Controls" version="6.0.0.0" processorArchitecture="*" publicKeyToken="6595b64144ccf1df" language="*"/></dependentAssembly></dependency></assembly>'
-            Set-Content -Path $manifestPath -Value $manifestXml -Encoding UTF8
-            & $mt.FullName -nologo -manifest $manifestPath "-outputresource:$testExe;1"
-            if ($LASTEXITCODE -ne 0) { throw "mt.exe failed with exit code $LASTEXITCODE" }
+            $manifest = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0"><dependency><dependentAssembly><assemblyIdentity type="win32" name="Microsoft.Windows.Common-Controls" version="6.0.0.0" processorArchitecture="*" publicKeyToken="6595b64144ccf1df" language="*"/></dependentAssembly></dependency></assembly>'
+            Set-Content $env:TEMP\comctl6.manifest $manifest -Encoding UTF8
+            & $mt.FullName -nologo -manifest $env:TEMP\comctl6.manifest "-outputresource:$exe;1"
           }
+          & $exe
+          if ($LASTEXITCODE -ne 0) { throw "Rust tests failed" }
 
-          & $testExe
-          if ($LASTEXITCODE -ne 0) { throw "Rust unit tests failed with exit code $LASTEXITCODE" }
-
-  wasm:
-    name: Kotlin/Wasm compile
+  kotlin:
+    name: Kotlin compile (Wasm + Android)
+    needs: changes
+    if: needs.changes.outputs.kotlin == 'true' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup JDK 21 (Temurin)
-        uses: actions/setup-java@v4
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
           cache: gradle
-
-      # Compile only, no webpack production bundle: catches Kotlin
-      # and Compose errors in commonMain/wasmJsMain much faster than
-      # syncDist. The full bundle is still built in release.yml.
-      - name: Compile Kotlin/Wasm
+      - name: Setup Android SDK
         run: |
-          set -euo pipefail
-          chmod +x gradlew
-          ./gradlew :composeApp:compileKotlinWasmJs --no-daemon
-
-  android:
-    name: Android assembleDebug
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup JDK 21 (Temurin)
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '21'
-          cache: gradle
-
-      - name: Setup Android SDK (API 37 + build-tools 36.0.0)
-        run: |
-          set -euo pipefail
-          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-          yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
-          PLATFORM_PKG=$("$SDKMANAGER" --list | grep -oE 'platforms;android-37(\.0)?' | head -n 1 || true)
-          PLATFORM_PKG="${PLATFORM_PKG:-platforms;android-37.0}"
-          echo "Installing $PLATFORM_PKG and build-tools;36.0.0"
-          "$SDKMANAGER" "$PLATFORM_PKG" "build-tools;36.0.0"
-
-      # Debug build only: no signing secrets, no Mihomo/Geo downloads.
-      # This validates Kotlin/Android compile, resources and manifest.
-      - name: Assemble Android debug APK
-        run: |
-          set -euo pipefail
-          chmod +x gradlew
-          ./gradlew :androidApp:assembleDebug --no-daemon
+          yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses > /dev/null 2>&1 || true
+          $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "platforms;android-37.0" "build-tools;36.0.0"
+      - run: ./gradlew :composeApp:compileKotlinWasmJs :androidApp:assembleDebug --no-daemon
