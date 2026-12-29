@@ -33,9 +33,49 @@ fn parse_profile_title(header: Option<&str>) -> Option<String> {
     let title = if let Some(b64) = raw.strip_prefix("base64:") {
         decode_base64(b64).ok()?
     } else {
-        raw.to_string()
+        urlencoding::decode(raw).map(|s| s.into_owned()).unwrap_or_else(|_| raw.to_string())
     };
-    let clean: String = title
+    clean_subscription_name(&title)
+}
+
+fn parse_content_disposition_title(header: Option<&str>) -> Option<String> {
+    let raw = header?.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let mut candidate: Option<String> = None;
+    for part in raw.split(';') {
+        let p = part.trim();
+        let lower = p.to_ascii_lowercase();
+        if let Some(rest) = lower.strip_prefix("filename*=") {
+            let orig = &p[p.len() - rest.len()..];
+            let val = orig.trim().trim_matches('"');
+            let encoded = val.split_once("''").map(|(_, r)| r).unwrap_or(val);
+            if let Ok(decoded) = urlencoding::decode(encoded) {
+                candidate = Some(decoded.into_owned());
+                break;
+            }
+        } else if lower.starts_with("filename=") && candidate.is_none() {
+            let orig = &p["filename=".len()..];
+            let val = orig.trim().trim_matches('"');
+            let decoded = urlencoding::decode(val)
+                .map(|s| s.into_owned())
+                .unwrap_or_else(|_| val.to_string());
+            candidate = Some(decoded);
+        }
+    }
+    let name = candidate?;
+    let stripped = name
+        .trim()
+        .strip_suffix(".yaml")
+        .or_else(|| name.trim().strip_suffix(".yml"))
+        .or_else(|| name.trim().strip_suffix(".txt"))
+        .unwrap_or(name.trim());
+    clean_subscription_name(stripped)
+}
+
+fn clean_subscription_name(raw: &str) -> Option<String> {
+    let clean: String = raw
         .trim()
         .chars()
         .filter(|c| !c.is_control())
@@ -78,7 +118,15 @@ pub async fn fetch(url: &str, user_agent: Option<&str>, check_cert: bool) -> Res
             .headers()
             .get("profile-title")
             .and_then(|value| value.to_str().ok()),
-    );
+    )
+    .or_else(|| {
+        parse_content_disposition_title(
+            response
+                .headers()
+                .get("content-disposition")
+                .and_then(|value| value.to_str().ok()),
+        )
+    });
     let body = response
         .text()
         .await

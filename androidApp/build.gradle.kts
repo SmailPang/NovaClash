@@ -18,6 +18,32 @@ android {
         }
     }
 
+    signingConfigs {
+        val ksPath = System.getenv("ANDROID_KEYSTORE_PATH")
+            ?.takeIf { it.isNotBlank() }
+            ?: rootProject.file("release/signing/novaclash-release.jks")
+                .takeIf { it.exists() }
+                ?.absolutePath
+        val ksPass = System.getenv("ANDROID_KEYSTORE_PASSWORD")?.takeIf { it.isNotBlank() }
+        val keyAliasVal = System.getenv("ANDROID_KEY_ALIAS")?.takeIf { it.isNotBlank() } ?: "novaclash"
+        val keyPass = System.getenv("ANDROID_KEY_PASSWORD")?.takeIf { it.isNotBlank() } ?: ksPass
+        if (ksPath != null && ksPass != null && keyPass != null && file(ksPath).exists()) {
+            create("release") {
+                storeFile = file(ksPath)
+                storePassword = ksPass
+                keyAlias = keyAliasVal
+                keyPassword = keyPass
+            }
+        }
+    }
+
+    buildTypes {
+        getByName("release") {
+            isMinifyEnabled = false
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
+        }
+    }
+
     buildFeatures {
         compose = true
     }

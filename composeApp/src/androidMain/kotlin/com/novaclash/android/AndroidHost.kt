@@ -700,12 +700,16 @@ object AndroidBackend {
         "add_subscription" -> {
             val url = args.jText("url").trim()
             require(url.isNotBlank()) { "订阅地址不能为空" }
-            val name = args.jText("name").trim().ifBlank {
-                runCatching { URI(url).host }.getOrNull().orEmpty().ifBlank { "新订阅" }
+            val hostName = runCatching { URI(url).host }.getOrNull().orEmpty().ifBlank { "新订阅" }
+            val requestedName = args.jText("name").trim()
+            val fetched = downloadSubscriptionWithHeaders(url)
+            val resolvedName = when {
+                requestedName.isNotBlank() && requestedName != hostName -> requestedName
+                !fetched.title.isNullOrBlank() -> fetched.title
+                else -> hostName
             }
-            val (body, userInfoHeader) = downloadWithHeaders(url)
             val id = UUID.randomUUID().toString()
-            val item = saveSubscriptionYaml(id, name, url, body, userInfoHeader, existing = null)
+            val item = saveSubscriptionYaml(id, resolvedName, url, fetched.body, fetched.userInfo, existing = null)
             item
         }
 
@@ -1182,7 +1186,57 @@ object AndroidBackend {
         return out
     }
 
-    suspend fun downloadWithHeaders(urlStr: String): Pair<String, String?> = withContext(Dispatchers.IO) {
+    data class DownloadedSubscription(
+        val body: String,
+        val userInfo: String?,
+        val title: String?,
+    )
+
+    private fun cleanSubTitle(raw: String?): String? {
+        val clean = raw?.trim()?.filter { !it.isISOControl() }?.take(80).orEmpty()
+        return if (clean.isBlank() || clean.contains("://")) null else clean
+    }
+
+    private fun parseProfileTitleHeader(header: String?): String? {
+        val raw = header?.trim().orEmpty()
+        if (raw.isEmpty()) return null
+        val decoded = if (raw.startsWith("base64:", ignoreCase = true)) {
+            runCatching {
+                val b64 = raw.substringAfter(':').trim()
+                val padded = b64.padEnd((b64.length + 3) / 4 * 4, '=')
+                String(Base64.decode(padded, Base64.DEFAULT), StandardCharsets.UTF_8)
+            }.getOrNull()
+        } else {
+            runCatching { URLDecoder.decode(raw, "UTF-8") }.getOrDefault(raw)
+        }
+        return cleanSubTitle(decoded)
+    }
+
+    private fun parseContentDispositionTitle(header: String?): String? {
+        val raw = header?.trim().orEmpty()
+        if (raw.isEmpty()) return null
+        var candidate: String? = null
+        for (part in raw.split(';')) {
+            val p = part.trim()
+            val lower = p.lowercase()
+            if (lower.startsWith("filename*=")) {
+                val valStr = p.substring("filename*=".length).trim().trim('"')
+                val encoded = valStr.substringAfter("''", valStr)
+                candidate = runCatching { URLDecoder.decode(encoded, "UTF-8") }.getOrDefault(encoded)
+                break
+            } else if (lower.startsWith("filename=") && candidate == null) {
+                val valStr = p.substring("filename=".length).trim().trim('"')
+                candidate = runCatching { URLDecoder.decode(valStr, "UTF-8") }.getOrDefault(valStr)
+            }
+        }
+        val stripped = candidate?.trim()
+            ?.removeSuffix(".yaml")
+            ?.removeSuffix(".yml")
+            ?.removeSuffix(".txt")
+        return cleanSubTitle(stripped)
+    }
+
+    suspend fun downloadSubscriptionWithHeaders(urlStr: String): DownloadedSubscription = withContext(Dispatchers.IO) {
         val customUa = loadSettings().jText("userAgent").trim()
         val ua = customUa.ifBlank { "clash.meta/NovaClash-$CURRENT_VERSION" }
         val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
@@ -1208,10 +1262,20 @@ object AndroidBackend {
             val body = bytes.toString(StandardCharsets.UTF_8)
             val userInfo = conn.getHeaderField("Subscription-Userinfo")
                 ?: conn.getHeaderField("subscription-userinfo")
-            body to userInfo
+            val title = parseProfileTitleHeader(
+                conn.getHeaderField("Profile-Title") ?: conn.getHeaderField("profile-title")
+            ) ?: parseContentDispositionTitle(
+                conn.getHeaderField("Content-Disposition") ?: conn.getHeaderField("content-disposition")
+            )
+            DownloadedSubscription(body = body, userInfo = userInfo, title = title)
         } finally {
             conn.disconnect()
         }
+    }
+
+    suspend fun downloadWithHeaders(urlStr: String): Pair<String, String?> {
+        val d = downloadSubscriptionWithHeaders(urlStr)
+        return d.body to d.userInfo
     }
 
     private fun proxyForIpRequest(useProxy: Boolean): Proxy {
