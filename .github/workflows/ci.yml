@@ -29,13 +29,6 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup JDK 21 (Temurin)
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '21'
-          cache: gradle
-
       - name: Setup Rust stable
         uses: dtolnay/rust-toolchain@stable
 
@@ -44,14 +37,22 @@ jobs:
         with:
           workspaces: src-tauri -> target
 
-      # Tauri embeds frontendDist (../dist) at compile time, so the
-      # Compose Wasm frontend must exist before cargo check/test.
-      # This also validates the Kotlin/Wasm compile on Windows.
-      - name: Build Compose Wasm frontend (syncDist)
+      # Tauri embeds frontendDist (../dist) and validates
+      # bundle.resources paths at compile time. The real frontend is
+      # built in the wasm job and the Mihomo/Geo binaries are only
+      # downloaded in release.yml, so placeholders are enough here:
+      # CI never packages or runs them. This keeps the slow Compose
+      # Wasm production build off the Windows runner.
+      - name: Create placeholder frontend dist and bundle resources
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          .\gradlew.bat syncDist --no-daemon
+          New-Item -ItemType Directory -Force -Path "dist", "src-tauri\resources" | Out-Null
+          Set-Content -Path "dist\index.html" -Value "<!doctype html><title>CI placeholder</title>" -Encoding UTF8
+          foreach ($name in @("mihomo.exe", "novaclash-service.exe", "geoip.metadb", "GeoSite.dat")) {
+            $path = Join-Path "src-tauri\resources" $name
+            if (-not (Test-Path $path)) { New-Item -ItemType File -Path $path | Out-Null }
+          }
 
       - name: Cargo check (all targets)
         shell: pwsh
@@ -90,6 +91,30 @@ jobs:
 
           & $testExe
           if ($LASTEXITCODE -ne 0) { throw "Rust unit tests failed with exit code $LASTEXITCODE" }
+
+  wasm:
+    name: Kotlin/Wasm compile
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup JDK 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+
+      # Compile only, no webpack production bundle: catches Kotlin
+      # and Compose errors in commonMain/wasmJsMain much faster than
+      # syncDist. The full bundle is still built in release.yml.
+      - name: Compile Kotlin/Wasm
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          ./gradlew :composeApp:compileKotlinWasmJs --no-daemon
 
   android:
     name: Android assembleDebug
