@@ -52,6 +52,7 @@ import novaclash.resources.Res
 import novaclash.resources.app_icon
 import org.jetbrains.compose.resources.painterResource
 import top.yukonga.miuix.kmp.basic.*
+import top.yukonga.miuix.kmp.interfaces.ExperimentalScrollBarApi
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.glass.GlassIconButton
@@ -72,6 +73,7 @@ import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.*
 import top.yukonga.miuix.kmp.window.WindowDialog
 
+@OptIn(ExperimentalScrollBarApi::class)
 @Composable
 fun NovaClashApp(
     app: ClashStore,
@@ -846,7 +848,9 @@ private fun NovaClash(app: ClashStore, hasCustomBg: Boolean = false, bgBitmap: I
                                     } else {
                                         LazyColumn(
                                             state = listState,
-                                            modifier = Modifier.fillMaxSize(),
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .then(if (!mobile) Modifier.verticalScrollBar(listState) else Modifier),
                                             contentPadding = PaddingValues(
                                                 start = if (wide) 24.dp else 12.dp,
                                                 end = if (wide) 24.dp else 12.dp,
@@ -893,9 +897,13 @@ private fun NovaClash(app: ClashStore, hasCustomBg: Boolean = false, bgBitmap: I
                         }
                     } else {
                         var query by remember { mutableStateOf("") }
+                        val pageListState = rememberLazyListState()
                         Box(modifier = Modifier.fillMaxSize()) {
                             LazyColumn(
-                                modifier = Modifier.fillMaxSize(),
+                                state = pageListState,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .then(if (!mobile) Modifier.verticalScrollBar(pageListState) else Modifier),
                                 contentPadding = PaddingValues(
                                     start = if (wide) 24.dp else 12.dp,
                                     end = if (wide) 24.dp else 12.dp,
@@ -974,7 +982,9 @@ private fun NovaClash(app: ClashStore, hasCustomBg: Boolean = false, bgBitmap: I
                                     } else {
                                         LazyColumn(
                                             state = listState,
-                                            modifier = Modifier.fillMaxSize(),
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .then(if (!mobile) Modifier.verticalScrollBar(listState) else Modifier),
                                             contentPadding = PaddingValues(
                                                 start = 12.dp,
                                                 end = 12.dp,

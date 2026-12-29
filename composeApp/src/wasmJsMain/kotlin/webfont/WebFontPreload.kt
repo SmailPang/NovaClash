@@ -60,8 +60,16 @@ class OnDemandWebFontManager(
             } finally {
                 WebUnresolvedSymbolsRegistry.onNewFontInstalled()
                 onInitialFontsReady?.invoke()
+                scope.launch { preloadEmojiFallback() }
             }
         }
+    }
+
+    private suspend fun preloadEmojiFallback() {
+        val bytes = fetchBytesOrNull("twemoji.ttf") ?: return
+        val family = createStaticFontFamily("twemoji", bytes) ?: return
+        preloadFont(family, "twemoji.ttf")
+        WebUnresolvedSymbolsRegistry.onNewFontInstalled()
     }
 
     private suspend fun preloadLatinSubset() {
@@ -206,4 +214,15 @@ private fun createVariableFontFamily(url: String, bytes: ByteArray, style: andro
         )
     }
     FontFamily(fonts)
+}.getOrNull()
+
+private fun createStaticFontFamily(url: String, bytes: ByteArray): FontFamily? = runCatching {
+    FontFamily(
+        Font(
+            identity = url,
+            getData = { bytes },
+            weight = FontWeight.Normal,
+            style = androidx.compose.ui.text.font.FontStyle.Normal,
+        )
+    )
 }.getOrNull()

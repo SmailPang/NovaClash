@@ -15,6 +15,8 @@ import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
+import top.yukonga.miuix.kmp.basic.verticalScrollBar
+import top.yukonga.miuix.kmp.interfaces.ExperimentalScrollBarApi
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -1027,6 +1029,7 @@ private data class ActivityRow(
     val badgeColor: Color? = null,
 )
 
+@OptIn(ExperimentalScrollBarApi::class)
 @Composable
 private fun ActivityMonitorCard(
     app: ClashStore,
@@ -1223,11 +1226,13 @@ private fun ActivityMonitorCard(
                     )
                 }
             } else {
+                val activityScrollState = rememberScrollState()
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f)
-                        .verticalScroll(rememberScrollState()),
+                        .then(if (!isMobile()) Modifier.verticalScrollBar(activityScrollState) else Modifier)
+                        .verticalScroll(activityScrollState),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     rows.forEach { row ->
