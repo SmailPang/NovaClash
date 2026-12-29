@@ -63,6 +63,31 @@ mod win_service {
             self.child.as_ref().map(Child::id)
         }
 
+        fn running_memory(&mut self) -> u64 {
+            let Some(child) = self.child.as_mut() else {
+                return 0;
+            };
+            if !matches!(child.try_wait(), Ok(None)) {
+                self.child = None;
+                self.job = None;
+                return 0;
+            }
+            use windows_sys::Win32::System::ProcessStatus::{
+                K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS,
+            };
+            let mut counters = PROCESS_MEMORY_COUNTERS::default();
+            counters.cb = std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
+            // SAFETY: child handle is valid while `child` is alive and `counters` is properly sized.
+            let ok = unsafe {
+                K32GetProcessMemoryInfo(child.as_raw_handle(), &mut counters, counters.cb)
+            };
+            if ok != 0 {
+                counters.WorkingSetSize as u64
+            } else {
+                0
+            }
+        }
+
         fn start(&mut self, binary: &Path, work_dir: &Path, config: &Path) -> Result<u32, String> {
             self.stop();
 
@@ -294,11 +319,20 @@ mod win_service {
 
         match (method.as_str(), path.as_str()) {
             ("GET", "/status") => {
-                let pid = core.lock().unwrap().running_pid();
+                let (pid, memory) = {
+                    let mut guard = core.lock().unwrap();
+                    let pid = guard.running_pid();
+                    let memory = if pid.is_some() {
+                        guard.running_memory()
+                    } else {
+                        0
+                    };
+                    (pid, memory)
+                };
                 write_json(
                     &mut stream,
                     "200 OK",
-                    json!({ "running": pid.is_some(), "pid": pid }),
+                    json!({ "running": pid.is_some(), "pid": pid, "memory": memory }),
                 )
                 .await;
             }

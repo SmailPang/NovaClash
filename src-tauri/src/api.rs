@@ -75,3 +75,42 @@ pub async fn put(control: &Control, path: &str, body: Value) -> Result<(), Strin
         .map(|_| ())
         .map_err(|error| error.to_string())
 }
+
+/// Reads a single memory sample (`inuse` bytes) from the core's `/memory` stream.
+pub async fn memory(control: &Control) -> Result<u64, String> {
+    let fut = async {
+        let mut response = request(control, reqwest::Method::GET, "/memory")
+            .send()
+            .await
+            .map_err(|error| error.to_string())?
+            .error_for_status()
+            .map_err(|error| error.to_string())?;
+        let mut buf = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(|error| error.to_string())? {
+            buf.extend_from_slice(&chunk);
+            if let Some(pos) = buf.iter().position(|&b| b == b'\n') {
+                let line = std::str::from_utf8(&buf[..pos]).map_err(|error| error.to_string())?;
+                let value: Value =
+                    serde_json::from_str(line.trim()).map_err(|error| error.to_string())?;
+                if let Some(inuse) = value.get("inuse").and_then(Value::as_u64) {
+                    return Ok(inuse);
+                }
+                buf.drain(..=pos);
+            }
+            if buf.len() > 16 * 1024 {
+                return Err("memory response too large".into());
+            }
+        }
+        if !buf.is_empty() {
+            let value: Value =
+                serde_json::from_slice(&buf).map_err(|error| error.to_string())?;
+            if let Some(inuse) = value.get("inuse").and_then(Value::as_u64) {
+                return Ok(inuse);
+            }
+        }
+        Err("memory stream ended without data".into())
+    };
+    tokio::time::timeout(std::time::Duration::from_millis(1800), fut)
+        .await
+        .map_err(|_| "memory stream timed out".to_string())?
+}
