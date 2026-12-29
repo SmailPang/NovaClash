@@ -56,13 +56,21 @@ fn parse_csv_ports(raw: &str, fallback: &str) -> Vec<String> {
     }
 }
 
-fn build_dns_map(settings: &Settings) -> Mapping {
+fn build_dns_map(settings: &Settings, tun: bool) -> Mapping {
     let network = &settings.network;
     let mut dns = Mapping::new();
     dns.insert("enable".into(), Value::Bool(settings.extra_bool("dns.enable", true)));
     dns.insert("enhanced-mode".into(), Value::String(network.dns.clone()));
     dns.insert("ipv6".into(), Value::Bool(network.ipv6));
-    dns.insert("nameserver".into(), yaml_seq(network.servers.clone()));
+    let mut nameservers: Vec<String> = if tun {
+        network.servers.iter().filter(|s| !s.trim().eq_ignore_ascii_case("system")).cloned().collect()
+    } else {
+        network.servers.clone()
+    };
+    if nameservers.is_empty() {
+        nameservers = vec!["223.5.5.5".into(), "119.29.29.29".into()];
+    }
+    dns.insert("nameserver".into(), yaml_seq(nameservers));
     if !network.policies.is_empty() {
         let mut pol = Mapping::new();
         for (k, v) in &network.policies {
@@ -85,7 +93,13 @@ fn build_dns_map(settings: &Settings) -> Mapping {
     if settings.extra.contains_key("dns.preferH3") {
         dns.insert("prefer-h3".into(), Value::Bool(settings.extra_bool("dns.preferH3", false)));
     }
-    let default_ns = settings.extra_lines("dns.defaultNameserver");
+    let mut default_ns = settings.extra_lines("dns.defaultNameserver");
+    if tun {
+        default_ns.retain(|s| !s.trim().eq_ignore_ascii_case("system"));
+        if default_ns.is_empty() {
+            default_ns = vec!["223.5.5.5".into(), "119.29.29.29".into()];
+        }
+    }
     if !default_ns.is_empty() {
         dns.insert("default-nameserver".into(), yaml_seq(default_ns));
     }
@@ -105,7 +119,13 @@ fn build_dns_map(settings: &Settings) -> Mapping {
         if !domains.is_empty() { ff.insert("domain".into(), yaml_seq(domains)); }
         dns.insert("fallback-filter".into(), Value::Mapping(ff));
     }
-    let proxy_ns = settings.extra_lines("dns.proxyServerNameserver");
+    let mut proxy_ns = settings.extra_lines("dns.proxyServerNameserver");
+    if tun {
+        proxy_ns.retain(|s| !s.trim().eq_ignore_ascii_case("system"));
+        if proxy_ns.is_empty() {
+            proxy_ns = vec!["223.5.5.5".into(), "119.29.29.29".into()];
+        }
+    }
     if !proxy_ns.is_empty() {
         dns.insert("proxy-server-nameserver".into(), yaml_seq(proxy_ns));
     }
@@ -334,7 +354,7 @@ pub fn build(
     }
     if network.dns != "profile" {
         let mut wrapper = Mapping::new();
-        wrapper.insert("dns".into(), Value::Mapping(build_dns_map(settings)));
+        wrapper.insert("dns".into(), Value::Mapping(build_dns_map(settings, tun)));
         out.push_str(&serde_yaml::to_string(&wrapper).unwrap_or_default());
     }
     if tun {
@@ -381,6 +401,7 @@ fn body(profile: Option<&str>, chain_config: Option<&chain::Chain>, settings: &S
                 }
             }
             if tun {
+                let bootstrap = vec!["223.5.5.5".into(), "119.29.29.29".into()];
                 let needs_safe_dns = match map.get("dns") {
                     None => true,
                     Some(v) => v.get("enable").and_then(Value::as_bool) == Some(false),
@@ -389,11 +410,31 @@ fn body(profile: Option<&str>, chain_config: Option<&chain::Chain>, settings: &S
                     let mut safe_dns = Mapping::new();
                     safe_dns.insert("enable".into(), Value::Bool(true));
                     safe_dns.insert("enhanced-mode".into(), Value::String("fake-ip".into()));
-                    safe_dns.insert(
-                        "nameserver".into(),
-                        yaml_seq(vec!["223.5.5.5".into(), "119.29.29.29".into()]),
-                    );
+                    safe_dns.insert("default-nameserver".into(), yaml_seq(bootstrap.clone()));
+                    safe_dns.insert("proxy-server-nameserver".into(), yaml_seq(bootstrap.clone()));
+                    safe_dns.insert("nameserver".into(), yaml_seq(bootstrap));
                     map.insert("dns".into(), Value::Mapping(safe_dns));
+                } else if let Some(dns_map) = map.get_mut("dns").and_then(Value::as_mapping_mut) {
+                    let sanitize_key = |m: &mut Mapping, key: &str, fallback: &[String]| {
+                        let cleaned: Vec<String> = m
+                            .get(key)
+                            .and_then(Value::as_sequence)
+                            .map(|seq| {
+                                seq.iter()
+                                    .filter_map(|v| v.as_str().map(str::trim))
+                                    .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("system"))
+                                    .map(str::to_string)
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        m.insert(
+                            Value::String(key.into()),
+                            yaml_seq(if cleaned.is_empty() { fallback.to_vec() } else { cleaned }),
+                        );
+                    };
+                    sanitize_key(dns_map, "default-nameserver", &bootstrap);
+                    sanitize_key(dns_map, "proxy-server-nameserver", &bootstrap);
+                    sanitize_key(dns_map, "nameserver", &bootstrap);
                 }
             }
         }

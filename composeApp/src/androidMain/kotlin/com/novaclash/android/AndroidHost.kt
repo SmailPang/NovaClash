@@ -267,7 +267,9 @@ object AndroidBackend {
     private fun newSafeYaml(): Yaml {
         val opts = LoaderOptions().apply {
             codePointLimit = 16 * 1024 * 1024
-            maxAliasesForCollections = 200
+            maxAliasesForCollections = 2000
+            nestingDepthLimit = 128
+            isAllowDuplicateKeys = true
         }
         return Yaml(SafeConstructor(opts))
     }
@@ -1159,19 +1161,28 @@ object AndroidBackend {
     }
 
     suspend fun downloadWithHeaders(urlStr: String): Pair<String, String?> = withContext(Dispatchers.IO) {
+        val customUa = loadSettings().jText("userAgent").trim()
+        val ua = customUa.ifBlank { "clash.meta/NovaClash-0.1.0-rc8" }
         val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             instanceFollowRedirects = true
             connectTimeout = 15_000
-            readTimeout = 20_000
-            setRequestProperty("User-Agent", "clash-verge/v2.0.0 mihomo/1.19.0")
+            readTimeout = 30_000
+            setRequestProperty("User-Agent", ua)
             setRequestProperty("Accept", "*/*")
+            setRequestProperty("Accept-Encoding", "gzip")
         }
         try {
             val code = conn.responseCode
             if (code !in 200..299) error("下载失败：HTTP $code")
-            val bytes = conn.inputStream.use { it.readBytes() }
-            if (bytes.size > 8 * 1024 * 1024) error("配置文件过大")
+            val encoding = conn.contentEncoding.orEmpty()
+            val rawStream = if (encoding.equals("gzip", ignoreCase = true)) {
+                java.util.zip.GZIPInputStream(conn.inputStream)
+            } else {
+                conn.inputStream
+            }
+            val bytes = rawStream.use { it.readBytes() }
+            if (bytes.size > 12 * 1024 * 1024) error("配置文件过大")
             val body = bytes.toString(StandardCharsets.UTF_8)
             val userInfo = conn.getHeaderField("Subscription-Userinfo")
                 ?: conn.getHeaderField("subscription-userinfo")
@@ -1355,7 +1366,10 @@ object AndroidBackend {
             emptyMap()
         } else {
             runCatching { parseYamlToMutableMap(source) }
-                .getOrElse { error("无法解析配置，请检查 YAML 或 Base64 内容") }
+                .getOrElse {
+                    val reason = it.message?.lineSequence()?.firstOrNull()?.take(120).orEmpty()
+                    error(if (reason.isNotBlank()) "无法解析配置：$reason" else "无法解析配置，请检查 YAML 或 Base64 内容")
+                }
         }
 
         val proxiesList = doc["proxies"] as? List<*> ?: emptyList<Any>()
