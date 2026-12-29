@@ -123,7 +123,10 @@ fn build_dns_map(settings: &Settings, tun: bool) -> Mapping {
     if tun {
         proxy_ns.retain(|s| !s.trim().eq_ignore_ascii_case("system"));
         if proxy_ns.is_empty() {
-            proxy_ns = vec!["223.5.5.5".into(), "119.29.29.29".into()];
+            proxy_ns = vec![
+                "https://223.5.5.5/dns-query".into(),
+                "https://1.12.12.12/dns-query".into(),
+            ];
         }
     }
     if !proxy_ns.is_empty() {
@@ -402,6 +405,10 @@ fn body(profile: Option<&str>, chain_config: Option<&chain::Chain>, settings: &S
             }
             if tun {
                 let bootstrap = vec!["223.5.5.5".into(), "119.29.29.29".into()];
+                let doh_cn = vec![
+                    "https://223.5.5.5/dns-query".into(),
+                    "https://1.12.12.12/dns-query".into(),
+                ];
                 let needs_safe_dns = match map.get("dns") {
                     None => true,
                     Some(v) => v.get("enable").and_then(Value::as_bool) == Some(false),
@@ -409,13 +416,32 @@ fn body(profile: Option<&str>, chain_config: Option<&chain::Chain>, settings: &S
                 if needs_safe_dns {
                     let mut safe_dns = Mapping::new();
                     safe_dns.insert("enable".into(), Value::Bool(true));
+                    safe_dns.insert("ipv6".into(), Value::Bool(false));
                     safe_dns.insert("enhanced-mode".into(), Value::String("fake-ip".into()));
+                    safe_dns.insert("fake-ip-range".into(), Value::String("198.18.0.1/16".into()));
+                    safe_dns.insert(
+                        "fake-ip-filter".into(),
+                        yaml_seq(vec![
+                            "+.lan".into(),
+                            "+.local".into(),
+                            "+.home.arpa".into(),
+                            "+.msftconnecttest.com".into(),
+                            "+.msftncsi.com".into(),
+                            "captive.apple.com".into(),
+                            "time.*.com".into(),
+                            "time.*.gov".into(),
+                            "time.*.apple.com".into(),
+                            "+.ntp.org".into(),
+                            "localhost.ptlogin2.qq.com".into(),
+                        ]),
+                    );
                     safe_dns.insert("default-nameserver".into(), yaml_seq(bootstrap.clone()));
-                    safe_dns.insert("proxy-server-nameserver".into(), yaml_seq(bootstrap.clone()));
-                    safe_dns.insert("nameserver".into(), yaml_seq(bootstrap));
+                    safe_dns.insert("proxy-server-nameserver".into(), yaml_seq(doh_cn.clone()));
+                    safe_dns.insert("direct-nameserver".into(), yaml_seq(doh_cn.clone()));
+                    safe_dns.insert("nameserver".into(), yaml_seq(doh_cn));
                     map.insert("dns".into(), Value::Mapping(safe_dns));
                 } else if let Some(dns_map) = map.get_mut("dns").and_then(Value::as_mapping_mut) {
-                    let sanitize_key = |m: &mut Mapping, key: &str, fallback: &[String]| {
+                    let sanitize_key = |m: &mut Mapping, key: &str, fallback: &[String], prefer_doh: bool| {
                         let cleaned: Vec<String> = m
                             .get(key)
                             .and_then(Value::as_sequence)
@@ -427,14 +453,23 @@ fn body(profile: Option<&str>, chain_config: Option<&chain::Chain>, settings: &S
                                     .collect()
                             })
                             .unwrap_or_default();
-                        m.insert(
-                            Value::String(key.into()),
-                            yaml_seq(if cleaned.is_empty() { fallback.to_vec() } else { cleaned }),
-                        );
+                        let has_non_udp53 = cleaned.iter().any(|s| {
+                            s.starts_with("https://") || s.starts_with("tls://") || s.starts_with("quic://")
+                        });
+                        let final_list = if cleaned.is_empty() {
+                            fallback.to_vec()
+                        } else if prefer_doh && !has_non_udp53 {
+                            let mut merged = fallback.to_vec();
+                            merged.extend(cleaned);
+                            merged
+                        } else {
+                            cleaned
+                        };
+                        m.insert(Value::String(key.into()), yaml_seq(final_list));
                     };
-                    sanitize_key(dns_map, "default-nameserver", &bootstrap);
-                    sanitize_key(dns_map, "proxy-server-nameserver", &bootstrap);
-                    sanitize_key(dns_map, "nameserver", &bootstrap);
+                    sanitize_key(dns_map, "default-nameserver", &bootstrap, false);
+                    sanitize_key(dns_map, "proxy-server-nameserver", &doh_cn, true);
+                    sanitize_key(dns_map, "nameserver", &doh_cn, false);
                 }
             }
         }

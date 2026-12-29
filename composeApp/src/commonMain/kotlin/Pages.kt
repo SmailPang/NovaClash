@@ -499,37 +499,6 @@ fun SettingsPage(app: ClashStore, subpage: String?, onNavigate: (String) -> Unit
                     color = MiuixTheme.colorScheme.onSurface
                 )
             }
-            val info = app.updateInfo
-            val hasUpdate = info?.flag("hasUpdate") == true
-            val updateSummary = when {
-                app.checkingUpdate -> "正在检查 GitHub 最新版本…"
-                hasUpdate -> "发现新版本 v${info?.text("latestVersion").orEmpty()}，点击查看与下载"
-                info != null -> "当前已是最新版本 (v${info.text("currentVersion").ifBlank { "0.1.0-rc9" }})"
-                else -> "当前版本 v0.1.0-rc9，点击检查更新"
-            }
-            AdaptiveCard(Modifier.fillMaxWidth()) {
-                SuperArrow(
-                    title = "检查更新",
-                    summary = updateSummary,
-                    enabled = !app.checkingUpdate,
-                    onClick = {
-                        if (hasUpdate) {
-                            app.updateDialogOpen = true
-                        } else {
-                            app.checkUpdate(silent = false)
-                        }
-                    }
-                )
-                AdaptiveDropdown(
-                    items = app.updateMirrors,
-                    title = "更新下载加速",
-                    summary = "下载缓慢时可切换加速代理节点",
-                    selectedIndex = app.updateMirrors.indexOf(app.updateMirror).coerceAtLeast(0),
-                    onSelectedIndexChange = { idx ->
-                        app.chooseUpdateMirror(app.updateMirrors[idx])
-                    }
-                )
-            }
             MarkdownCard(aboutMarkdown)
             AdaptiveCard(Modifier.fillMaxWidth()) {
                 SuperArrow(
@@ -585,7 +554,7 @@ fun SettingsPage(app: ClashStore, subpage: String?, onNavigate: (String) -> Unit
             section.rows.forEach { row ->
                 when (row) {
                     is Link -> {
-                        val linkSummary = if (subpage == null && row.title == "关于" && app.updateInfo?.flag("hasUpdate") == true) {
+                        val linkSummary = if (subpage == null && row.title == "通用" && app.updateInfo?.flag("hasUpdate") == true) {
                             "发现新版本 v${app.updateInfo?.text("latestVersion").orEmpty()}"
                         } else {
                             row.summary
@@ -625,6 +594,40 @@ fun SettingsPage(app: ClashStore, subpage: String?, onNavigate: (String) -> Unit
                     }
                 }
             }
+        }
+    }
+    if (subpage == "通用") {
+        val info = app.updateInfo
+        val hasUpdate = info?.flag("hasUpdate") == true
+        val updateSummary = when {
+            app.checkingUpdate -> "正在检查 GitHub 最新版本…"
+            hasUpdate -> "发现新版本 v${info?.text("latestVersion").orEmpty()}，点击查看与下载"
+            info != null -> "当前已是最新版本 (v${info.text("currentVersion").ifBlank { "0.1.0-rc9" }})"
+            else -> "当前版本 v0.1.0-rc9，点击检查更新"
+        }
+        SmallTitle("应用更新")
+        AdaptiveCard(Modifier.fillMaxWidth()) {
+            SuperArrow(
+                title = "检查更新",
+                summary = updateSummary,
+                enabled = !app.checkingUpdate,
+                onClick = {
+                    if (hasUpdate) {
+                        app.updateDialogOpen = true
+                    } else {
+                        app.checkUpdate(silent = false)
+                    }
+                }
+            )
+            AdaptiveDropdown(
+                items = app.updateMirrors,
+                title = "更新下载加速",
+                summary = "GitHub 下载慢时可切换加速代理节点",
+                selectedIndex = app.updateMirrors.indexOf(app.updateMirror).coerceAtLeast(0),
+                onSelectedIndexChange = { idx ->
+                    app.chooseUpdateMirror(app.updateMirrors[idx])
+                }
+            )
         }
     }
     if (subpage == "外观与主题") {

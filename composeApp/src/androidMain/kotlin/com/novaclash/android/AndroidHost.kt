@@ -343,7 +343,7 @@ object AndroidBackend {
         // Android lacks /etc/resolv.conf, so Mihomo MUST always have explicit DNS servers
         // (both for background delay tests and when VPN TUN is active).
         val androidBootstrapDns = listOf("223.5.5.5", "119.29.29.29")
-        val androidDefaultNameservers = listOf("223.5.5.5", "119.29.29.29", "https://dns.alidns.com/dns-query")
+        val androidDohDns = listOf("https://223.5.5.5/dns-query", "https://1.12.12.12/dns-query")
         val existingDnsRaw = doc["dns"] as? Map<*, *>
         val dnsMap = LinkedHashMap<String, Any?>()
         if (existingDnsRaw != null) {
@@ -361,8 +361,9 @@ object AndroidBackend {
         dnsMap["enable"] = true
         dnsMap["ipv6"] = ipv6
         dnsMap["default-nameserver"] = sanitizeDnsList(dnsMap["default-nameserver"], androidBootstrapDns)
-        dnsMap["proxy-server-nameserver"] = sanitizeDnsList(dnsMap["proxy-server-nameserver"], androidBootstrapDns)
-        dnsMap["nameserver"] = sanitizeDnsList(dnsMap["nameserver"], androidDefaultNameservers)
+        dnsMap["proxy-server-nameserver"] = sanitizeDnsList(dnsMap["proxy-server-nameserver"], androidDohDns)
+        dnsMap["direct-nameserver"] = sanitizeDnsList(dnsMap["direct-nameserver"], androidDohDns)
+        dnsMap["nameserver"] = sanitizeDnsList(dnsMap["nameserver"], androidDohDns)
         if (forVpn) {
             if (dnsMap["enhanced-mode"] == null) dnsMap["enhanced-mode"] = "fake-ip"
             if (dnsMap["fake-ip-range"] == null) dnsMap["fake-ip-range"] = "198.18.0.1/16"
@@ -1183,7 +1184,7 @@ object AndroidBackend {
 
     suspend fun downloadWithHeaders(urlStr: String): Pair<String, String?> = withContext(Dispatchers.IO) {
         val customUa = loadSettings().jText("userAgent").trim()
-        val ua = customUa.ifBlank { "clash.meta/NovaClash-0.1.0-rc8" }
+        val ua = customUa.ifBlank { "clash.meta/NovaClash-$CURRENT_VERSION" }
         val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             instanceFollowRedirects = true
