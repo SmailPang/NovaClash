@@ -1,0 +1,125 @@
+name: CI
+
+on:
+  pull_request:
+    paths-ignore:
+      - 'docs/**'
+      - '**/*.md'
+  push:
+    branches:
+      - main
+    paths-ignore:
+      - 'docs/**'
+      - '**/*.md'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust-windows:
+    name: Rust check + tests (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup JDK 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      # Tauri embeds frontendDist (../dist) at compile time, so the
+      # Compose Wasm frontend must exist before cargo check/test.
+      # This also validates the Kotlin/Wasm compile on Windows.
+      - name: Build Compose Wasm frontend (syncDist)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          .\gradlew.bat syncDist --no-daemon
+
+      - name: Cargo check (all targets)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cargo check --manifest-path src-tauri/Cargo.toml --all-targets
+
+      # Same Common-Controls v6 manifest workaround as release.yml:
+      # the test binary links Tauri/Win32 controls and fails to start
+      # without the v6 manifest embedded.
+      - name: Run Rust unit tests (with Common-Controls v6 manifest)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $jsonLines = cargo test --manifest-path src-tauri/Cargo.toml --lib --no-run --message-format=json
+          $testExe = $jsonLines | ForEach-Object {
+            try { $_ | ConvertFrom-Json } catch { $null }
+          } | Where-Object { $_.reason -eq 'compiler-artifact' -and $_.profile.test -eq $true -and $_.executable } | Select-Object -ExpandProperty executable -Last 1
+
+          if (-not $testExe) {
+            throw "Failed to locate compiled Rust unit test binary"
+          }
+
+          $mt = Get-ChildItem -Path "C:\Program Files (x86)\Windows Kits\10\bin" -Filter "mt.exe" -Recurse -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -match '\\x64\\mt\.exe$' } |
+            Sort-Object FullName -Descending |
+            Select-Object -First 1
+
+          if ($mt) {
+            $manifestPath = Join-Path $env:TEMP "comctl6.manifest"
+            $manifestXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0"><dependency><dependentAssembly><assemblyIdentity type="win32" name="Microsoft.Windows.Common-Controls" version="6.0.0.0" processorArchitecture="*" publicKeyToken="6595b64144ccf1df" language="*"/></dependentAssembly></dependency></assembly>'
+            Set-Content -Path $manifestPath -Value $manifestXml -Encoding UTF8
+            & $mt.FullName -nologo -manifest $manifestPath "-outputresource:$testExe;1"
+            if ($LASTEXITCODE -ne 0) { throw "mt.exe failed with exit code $LASTEXITCODE" }
+          }
+
+          & $testExe
+          if ($LASTEXITCODE -ne 0) { throw "Rust unit tests failed with exit code $LASTEXITCODE" }
+
+  android:
+    name: Android assembleDebug
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup JDK 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+
+      - name: Setup Android SDK (API 37 + build-tools 36.0.0)
+        run: |
+          set -euo pipefail
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+          PLATFORM_PKG=$("$SDKMANAGER" --list | grep -oE 'platforms;android-37(\.0)?' | head -n 1 || true)
+          PLATFORM_PKG="${PLATFORM_PKG:-platforms;android-37.0}"
+          echo "Installing $PLATFORM_PKG and build-tools;36.0.0"
+          "$SDKMANAGER" "$PLATFORM_PKG" "build-tools;36.0.0"
+
+      # Debug build only: no signing secrets, no Mihomo/Geo downloads.
+      # This validates Kotlin/Android compile, resources and manifest.
+      - name: Assemble Android debug APK
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          ./gradlew :androidApp:assembleDebug --no-daemon
