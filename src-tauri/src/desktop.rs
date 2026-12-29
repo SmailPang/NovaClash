@@ -316,25 +316,36 @@ pub async fn save_text_file(default_name: String, content: String) -> Result<boo
 #[tauri::command]
 pub async fn memory_usage(state: State<'_, AppState>) -> Result<Value, String> {
     let app_bytes = process_working_set(None);
-    let (pid, control) = {
+    let (pid, service_managed, control) = {
         let mut kernel = state.kernel.lock().unwrap();
         let status = kernel.status();
+        let managed = kernel.is_service_managed();
         let ctl = if status.running {
             kernel.control().cloned()
         } else {
             None
         };
-        (status.pid, ctl)
+        (status.pid, managed, ctl)
     };
     let mut core_bytes = 0u64;
-    if let Some(ctl) = control {
-        if let Ok(stats) = api::get(&ctl, "/connections").await {
-            core_bytes = stats.get("memory").and_then(Value::as_u64).unwrap_or(0);
-        }
+    if service_managed {
+        core_bytes = crate::service_ipc::core_memory().await.unwrap_or(0);
     }
     if core_bytes == 0 {
         if let Some(core_pid) = pid {
             core_bytes = process_working_set(Some(core_pid));
+        }
+    }
+    if core_bytes == 0 {
+        if let Some(ctl) = control {
+            if let Ok(inuse) = api::memory(&ctl).await {
+                core_bytes = inuse;
+            }
+            if core_bytes == 0 {
+                if let Ok(stats) = api::get(&ctl, "/connections").await {
+                    core_bytes = stats.get("memory").and_then(Value::as_u64).unwrap_or(0);
+                }
+            }
         }
     }
     Ok(json!({ "appBytes": app_bytes, "coreBytes": core_bytes }))

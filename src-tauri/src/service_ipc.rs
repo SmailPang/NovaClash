@@ -157,6 +157,28 @@ pub async fn core_status() -> Result<Option<u32>, String> {
     }
 }
 
+/// Queries the working set memory (in bytes) of the service-managed `mihomo.exe` process.
+pub async fn core_memory() -> Option<u64> {
+    let token = read_token().ok()?;
+    let cli = client().ok()?;
+    let resp = cli
+        .get(format!("{}/status", base_url()))
+        .bearer_auth(token)
+        .send()
+        .await
+        .ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let body = resp.json::<Value>().await.ok()?;
+    if body.get("running").and_then(Value::as_bool) != Some(true) {
+        return None;
+    }
+    body.get("memory")
+        .and_then(Value::as_u64)
+        .filter(|&bytes| bytes > 0)
+}
+
 /// Returns true if `NovaClashService` is registered with the Windows SCM.
 #[cfg(windows)]
 pub fn is_service_installed() -> bool {
