@@ -1039,6 +1039,7 @@ private fun NovaClash(app: ClashStore, hasCustomBg: Boolean = false, bgBitmap: I
         }
         AddUrlDialog(app, urlDialogOpen) { urlDialogOpen = false }
         PluginLoginDialog(app, activeLoginPlugin) { activeLoginPlugin = null }
+        UpdateDialog(app)
         WindowDialog(
             show = app.importingLabel != null,
             title = "正在导入订阅",
@@ -1212,6 +1213,135 @@ private fun PluginLoginDialog(
                                 }
                             )
                         }
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun formatUpdateBytes(bytes: Long): String {
+    if (bytes <= 0L) return "0 B"
+    val kb = 1024.0
+    val mb = kb * 1024.0
+    return when {
+        bytes >= mb -> "${((bytes / mb) * 10).toLong() / 10.0} MB"
+        bytes >= kb -> "${((bytes / kb) * 10).toLong() / 10.0} KB"
+        else -> "$bytes B"
+    }
+}
+
+@Composable
+private fun UpdateDialog(app: ClashStore) {
+    val info = app.updateInfo
+    val latestVer = info?.text("latestVersion").orEmpty()
+    val currentVer = info?.text("currentVersion").orEmpty().ifBlank { "0.1.0-rc9" }
+    val notes = info?.text("notes").orEmpty().trim()
+    val assetName = info?.text("assetName").orEmpty()
+    val assetSize = info?.text("assetSize")?.toLongOrNull() ?: 0L
+    val downloading = app.updateDownloadStatus == "downloading"
+    val ready = app.updateDownloadStatus == "ready"
+    val hasError = app.updateDownloadStatus == "error"
+
+    WindowDialog(
+        show = app.updateDialogOpen && info != null,
+        title = "发现新版本 v$latestVer",
+        summary = "当前版本 v$currentVer" + if (assetSize > 0L) " · 安装包 ${formatUpdateBytes(assetSize)}" else "",
+        onDismissRequest = { if (!downloading) app.updateDialogOpen = false }
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (notes.isNotBlank()) {
+                val previewNotes = remember(notes) {
+                    if (notes.length > 420) notes.take(420).trimEnd() + "…" else notes
+                }
+                Text(
+                    text = previewNotes,
+                    style = MiuixTheme.textStyles.body2,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                )
+            }
+            if (assetName.isNotBlank()) {
+                Text(
+                    text = "安装包：$assetName",
+                    style = MiuixTheme.textStyles.footnote1,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantActions
+                )
+            }
+            AdaptiveDropdown(
+                items = app.updateMirrors,
+                title = "下载线路",
+                summary = "GitHub 下载慢可切换 gh-proxy.com / ghfast.top",
+                enabled = !downloading,
+                selectedIndex = app.updateMirrors.indexOf(app.updateMirror).coerceAtLeast(0),
+                onSelectedIndexChange = { idx ->
+                    app.chooseUpdateMirror(app.updateMirrors[idx])
+                }
+            )
+            if (downloading) {
+                val total = app.updateTotalBytes.coerceAtLeast(assetSize)
+                val progress = if (total > 0L) {
+                    (app.updateDownloadedBytes.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                } else {
+                    null
+                }
+                LinearProgressIndicator(
+                    progress = progress,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                val progressText = buildString {
+                    append(formatUpdateBytes(app.updateDownloadedBytes))
+                    if (total > 0L) {
+                        append(" / ")
+                        append(formatUpdateBytes(total))
+                    }
+                    if (app.updateSpeedBps > 0L) {
+                        append(" · ")
+                        append(formatUpdateBytes(app.updateSpeedBps))
+                        append("/s")
+                    }
+                }
+                Text(
+                    text = progressText,
+                    style = MiuixTheme.textStyles.footnote1,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                )
+            } else if (ready) {
+                Text(
+                    text = "安装包下载完成，点击下方按钮立即安装。",
+                    style = MiuixTheme.textStyles.body2,
+                    color = MiuixTheme.colorScheme.primary
+                )
+            } else if (hasError && app.updateError.isNotBlank()) {
+                Text(
+                    text = app.updateError,
+                    style = MiuixTheme.textStyles.footnote1,
+                    color = Color(0xFFD93025)
+                )
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                TextButton(
+                    text = if (downloading) "后台下载" else "稍后再说",
+                    onClick = { app.updateDialogOpen = false },
+                    modifier = Modifier.weight(1f)
+                )
+                if (ready) {
+                    TextButton(
+                        text = "立即安装",
+                        onClick = { app.installDownloadedUpdate() },
+                        modifier = Modifier.weight(1f),
+                        colors = ButtonDefaults.textButtonColorsPrimary()
+                    )
+                } else {
+                    TextButton(
+                        text = when {
+                            downloading -> "下载中…"
+                            hasError -> "重试下载"
+                            else -> "立即下载"
+                        },
+                        enabled = !downloading,
+                        onClick = { app.startUpdateDownload() },
+                        modifier = Modifier.weight(1f),
+                        colors = ButtonDefaults.textButtonColorsPrimary()
                     )
                 }
             }

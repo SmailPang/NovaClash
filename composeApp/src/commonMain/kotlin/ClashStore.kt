@@ -115,6 +115,30 @@ class ClashStore(private val scope: CoroutineScope) {
         private set
     var coreCheckedOnce by mutableStateOf(false)
         private set
+    val updateMirrors = listOf("直连 GitHub", "gh-proxy.com", "ghfast.top")
+    var updateMirror by mutableStateOf(
+        readLocal("nova.updateMirror.v1").takeIf { it in listOf("直连 GitHub", "gh-proxy.com", "ghfast.top") }
+            ?: "直连 GitHub"
+    )
+    var updateInfo by mutableStateOf<JsonObject?>(null)
+        private set
+    var checkingUpdate by mutableStateOf(false)
+        private set
+    var updateDialogOpen by mutableStateOf(false)
+    var updateDownloadStatus by mutableStateOf("idle")
+        private set
+    var updateDownloadedBytes by mutableStateOf(0L)
+        private set
+    var updateTotalBytes by mutableStateOf(0L)
+        private set
+    var updateSpeedBps by mutableStateOf(0L)
+        private set
+    var updateFilePath by mutableStateOf("")
+        private set
+    var updateError by mutableStateOf("")
+        private set
+    private var updateCheckAttempted = false
+    private var updatePollJob: Job? = null
     private var ipGeneration = 0L
     private var lastIpKey: String = ""
     private var ipJob: Job? = null
@@ -708,7 +732,112 @@ class ClashStore(private val scope: CoroutineScope) {
         }
     }
 
-    fun refresh() = runTask { reload() }
+    fun refresh() = runTask {
+        reload()
+        if (native && !updateCheckAttempted) {
+            updateCheckAttempted = true
+            checkUpdate(silent = true)
+        }
+    }
+
+    fun chooseUpdateMirror(mirror: String) {
+        if (mirror !in updateMirrors) return
+        updateMirror = mirror
+        writeLocal("nova.updateMirror.v1", mirror)
+    }
+
+    fun checkUpdate(silent: Boolean = false) {
+        if (!native || checkingUpdate) return
+        checkingUpdate = true
+        scope.launch {
+            try {
+                val res = invoke("check_update").record()
+                updateInfo = res
+                val hasUpdate = res.flag("hasUpdate")
+                if (hasUpdate) {
+                    if (updateDownloadStatus == "error") {
+                        updateDownloadStatus = "idle"
+                        updateError = ""
+                    }
+                    updateDialogOpen = true
+                } else if (!silent) {
+                    val ver = res.text("currentVersion").ifBlank { "0.1.0-rc9" }
+                    message = "当前已是最新版本 (v$ver)"
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                if (!silent) {
+                    message = e.message?.ifBlank { null } ?: "检查更新失败，请检查网络连接"
+                }
+            } finally {
+                checkingUpdate = false
+            }
+        }
+    }
+
+    fun startUpdateDownload() {
+        val info = updateInfo ?: return
+        val url = info.text("downloadUrl")
+        val filename = info.text("assetName")
+        if (url.isBlank() || filename.isBlank()) {
+            updateError = "当前版本暂未找到适配当前平台的安装包，请前往 GitHub Releases 手动下载"
+            updateDownloadStatus = "error"
+            return
+        }
+        if (updateDownloadStatus == "downloading") return
+        updatePollJob?.cancel()
+        updateError = ""
+        updateDownloadStatus = "downloading"
+        updateDownloadedBytes = 0L
+        updateTotalBytes = info.text("assetSize").toLongOrNull() ?: 0L
+        updateSpeedBps = 0L
+        updateFilePath = ""
+        updatePollJob = scope.launch {
+            try {
+                invoke(
+                    "download_update",
+                    obj(
+                        "url" to JsonPrimitive(url),
+                        "filename" to JsonPrimitive(filename),
+                        "mirror" to JsonPrimitive(updateMirror)
+                    )
+                )
+                while (true) {
+                    delay(300)
+                    val p = invoke("update_progress").record()
+                    val st = p.text("status").ifBlank { "idle" }
+                    updateDownloadStatus = st
+                    updateDownloadedBytes = p.text("downloaded").toLongOrNull() ?: 0L
+                    val total = p.text("total").toLongOrNull() ?: 0L
+                    if (total > 0L) updateTotalBytes = total
+                    updateSpeedBps = p.text("speedBps").toLongOrNull() ?: 0L
+                    updateFilePath = p.text("path")
+                    updateError = p.text("error")
+                    if (st == "ready" || st == "error" || st == "idle") break
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                updateDownloadStatus = "error"
+                updateError = e.message?.ifBlank { null } ?: "下载更新失败"
+            }
+        }
+    }
+
+    fun installDownloadedUpdate() {
+        val path = updateFilePath
+        if (path.isBlank()) return
+        scope.launch {
+            try {
+                invoke("install_update", obj("path" to JsonPrimitive(path)))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                message = e.message?.ifBlank { null } ?: "启动安装程序失败"
+            }
+        }
+    }
 
     fun window(action: String) {
         scope.launch {

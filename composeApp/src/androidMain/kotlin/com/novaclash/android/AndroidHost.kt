@@ -64,10 +64,13 @@ interface AndroidVpnController {
 interface AndroidActivityBridge {
     suspend fun pickDocument(mimeTypes: Array<String>): Pair<String, ByteArray>?
     suspend fun saveDocument(defaultName: String, content: String): Boolean
+    fun installApk(path: String): Boolean
 }
 
 object AndroidBackend {
     private const val TAG = "NovaClashBackend"
+    private const val CURRENT_VERSION = "0.1.0-rc9"
+    private const val REPO_RELEASES_API = "https://api.github.com/repos/SmailPang/NovaClash/releases?per_page=10"
     const val CONTROLLER_HOST = "127.0.0.1"
     const val CONTROLLER_PORT = 47891
     const val DEFAULT_MIXED_PORT = 7890
@@ -1091,6 +1094,24 @@ object AndroidBackend {
             JsonPrimitive(saved)
         }
 
+        "check_update" -> checkUpdateInternal()
+
+        "download_update" -> startUpdateDownloadInternal(
+            url = args.jText("url"),
+            filename = args.jText("filename"),
+            mirror = args.jText("mirror"),
+        )
+
+        "update_progress" -> updateProgressJson()
+
+        "install_update" -> {
+            val path = args.jText("path")
+            require(path.isNotBlank() && File(path).exists()) { "未找到已下载的安装包" }
+            val ok = activityBridge?.installApk(path) == true
+            if (!ok) error("无法拉起系统安装界面，请检查安装未知应用权限")
+            JsonPrimitive(true)
+        }
+
         else -> JsonNull
     }
 
@@ -1429,6 +1450,221 @@ object AndroidBackend {
             put("nodes", JsonObject(nodes))
             put("entries", JsonArray(ruleObjs))
         }
+    }
+
+    private data class UpdateProgressState(
+        val status: String = "idle",
+        val downloaded: Long = 0L,
+        val total: Long = 0L,
+        val speedBps: Long = 0L,
+        val path: String = "",
+        val error: String = "",
+    )
+
+    private val updateLock = Any()
+    private var updateProgressState = UpdateProgressState()
+
+    private fun updateProgressJson(): JsonObject = synchronized(updateLock) {
+        buildJsonObject {
+            put("status", updateProgressState.status)
+            put("downloaded", updateProgressState.downloaded)
+            put("total", updateProgressState.total)
+            put("speedBps", updateProgressState.speedBps)
+            put("path", updateProgressState.path)
+            put("error", updateProgressState.error)
+        }
+    }
+
+    private fun parseVersionTuple(raw: String): List<Long> {
+        val cleaned = raw.trim().trimStart('v', 'V')
+        val idx = cleaned.indexOf('-')
+        val core = if (idx >= 0) cleaned.substring(0, idx) else cleaned
+        val pre = if (idx >= 0) cleaned.substring(idx + 1) else null
+        val parts = core.split('.').map { it.toLongOrNull() ?: 0L }
+        val major = parts.getOrElse(0) { 0L }
+        val minor = parts.getOrElse(1) { 0L }
+        val patch = parts.getOrElse(2) { 0L }
+        val isStable = if (pre == null) 1L else 0L
+        val preNum = if (pre == null) Long.MAX_VALUE else {
+            pre.dropWhile { !it.isDigit() }.takeWhile { it.isDigit() }.toLongOrNull() ?: 0L
+        }
+        return listOf(major, minor, patch, isStable, preNum)
+    }
+
+    private fun isNewerVersion(current: String, latest: String): Boolean {
+        val a = parseVersionTuple(current)
+        val b = parseVersionTuple(latest)
+        for (i in a.indices) {
+            if (b[i] != a[i]) return b[i] > a[i]
+        }
+        return false
+    }
+
+    private fun applyUpdateMirror(url: String, mirror: String): String {
+        val m = mirror.trim()
+        if (m.isEmpty() || m == "direct" || m == "直连 GitHub") return url
+        if (m == "gh-proxy.com") return "https://gh-proxy.com/$url"
+        if (m == "ghfast.top") return "https://ghfast.top/$url"
+        val prefix = if (m.startsWith("http://") || m.startsWith("https://")) {
+            m.trimEnd('/')
+        } else {
+            "https://${m.trimEnd('/')}"
+        }
+        return "$prefix/$url"
+    }
+
+    private fun checkUpdateInternal(): JsonObject {
+        val mixedPort = loadSettings().jInt("mixedPort", DEFAULT_MIXED_PORT)
+        val attempts = if (isCoreAlive() && mixedPort > 0) listOf<Int?>(null, mixedPort) else listOf<Int?>(null)
+        var lastErr = "检查更新失败，请检查网络连接"
+        var body: String? = null
+        for (proxyPort in attempts) {
+            try {
+                val conn = openHttpConnection(REPO_RELEASES_API, proxyPort, 12000, 12000)
+                conn.setRequestProperty("Accept", "application/vnd.github+json")
+                conn.setRequestProperty("User-Agent", "NovaClash/$CURRENT_VERSION")
+                val code = conn.responseCode
+                if (code in 200..299) {
+                    body = conn.inputStream.bufferedReader(StandardCharsets.UTF_8).use { it.readText() }
+                    conn.disconnect()
+                    break
+                } else {
+                    lastErr = "GitHub 接口返回 HTTP $code"
+                    conn.disconnect()
+                }
+            } catch (e: Exception) {
+                lastErr = "连接 GitHub 失败：${e.message ?: e::class.java.simpleName}"
+            }
+        }
+        val raw = body ?: error(lastErr)
+        val list = json.parseToJsonElement(raw).jArr().filterIsInstance<JsonObject>()
+        val latest = list.firstOrNull { !it.jFlag("draft") } ?: error("仓库暂无可用发布版本")
+        val assets = latest["assets"].jArr().filterIsInstance<JsonObject>()
+        val asset = assets.firstOrNull { it.jText("name").lowercase().endsWith(".apk") }
+        val latestVer = latest.jText("tag_name").trimStart('v', 'V')
+        return buildJsonObject {
+            put("currentVersion", CURRENT_VERSION)
+            put("latestVersion", latestVer)
+            put("hasUpdate", isNewerVersion(CURRENT_VERSION, latestVer))
+            put("prerelease", latest.jFlag("prerelease"))
+            put("notes", latest.jText("body"))
+            put("publishedAt", latest.jText("published_at"))
+            put("assetName", asset?.jText("name").orEmpty())
+            put("assetSize", asset?.jLong("size") ?: 0L)
+            put("downloadUrl", asset?.jText("browser_download_url").orEmpty())
+            put("releaseUrl", latest.jText("html_url"))
+        }
+    }
+
+    private fun openHttpConnection(
+        urlStr: String,
+        proxyPort: Int?,
+        connectTimeoutMs: Int,
+        readTimeoutMs: Int,
+    ): HttpURLConnection {
+        val url = URL(urlStr)
+        val conn = if (proxyPort != null && proxyPort > 0) {
+            val proxy = Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", proxyPort))
+            url.openConnection(proxy) as HttpURLConnection
+        } else {
+            url.openConnection() as HttpURLConnection
+        }
+        conn.connectTimeout = connectTimeoutMs
+        conn.readTimeout = readTimeoutMs
+        conn.instanceFollowRedirects = true
+        return conn
+    }
+
+    private fun startUpdateDownloadInternal(url: String, filename: String, mirror: String): JsonObject {
+        val cleanUrl = url.trim()
+        require(cleanUrl.startsWith("https://github.com/SmailPang/NovaClash/")) {
+            "仅允许下载 NovaClash 官方 GitHub 发布包"
+        }
+        val safeName = filename.filter { it.isLetterOrDigit() || it == '.' || it == '-' || it == '_' }
+        require(safeName.isNotEmpty()) { "文件名无效" }
+
+        val ctx = requireNotNull(appContext) { "Android context not initialized" }
+        val destDir = File(ctx.cacheDir, "updates").apply { mkdirs() }
+        val destFile = File(destDir, safeName)
+        val tmpFile = File(destDir, "$safeName.part")
+
+        synchronized(updateLock) {
+            updateProgressState = UpdateProgressState(
+                status = "downloading",
+                downloaded = 0L,
+                total = 0L,
+                speedBps = 0L,
+                path = destFile.absolutePath,
+                error = "",
+            )
+        }
+
+        val targetUrl = applyUpdateMirror(cleanUrl, mirror)
+        val useDirectOnly = mirror.trim().isNotEmpty() && mirror.trim() != "direct" && mirror.trim() != "直连 GitHub"
+        val mixedPort = loadSettings().jInt("mixedPort", DEFAULT_MIXED_PORT)
+        val proxyPort = if (!useDirectOnly && isCoreAlive() && mixedPort > 0) mixedPort else null
+
+        backendScope.launch {
+            try {
+                val conn = openHttpConnection(targetUrl, proxyPort, 15000, 30000)
+                conn.setRequestProperty("User-Agent", "NovaClash/$CURRENT_VERSION")
+                val code = conn.responseCode
+                if (code !in 200..299) {
+                    conn.disconnect()
+                    error("下载失败：HTTP $code")
+                }
+                val total = conn.contentLengthLong.coerceAtLeast(0L)
+                synchronized(updateLock) {
+                    updateProgressState = updateProgressState.copy(total = total)
+                }
+                val started = System.currentTimeMillis()
+                var downloaded = 0L
+                val buf = ByteArray(32 * 1024)
+                conn.inputStream.use { input ->
+                    tmpFile.outputStream().use { out ->
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n <= 0) break
+                            out.write(buf, 0, n)
+                            downloaded += n
+                            val elapsedSec = ((System.currentTimeMillis() - started) / 1000.0).coerceAtLeast(0.1)
+                            val speed = (downloaded / elapsedSec).toLong()
+                            synchronized(updateLock) {
+                                updateProgressState = updateProgressState.copy(
+                                    downloaded = downloaded,
+                                    speedBps = speed,
+                                )
+                            }
+                        }
+                        out.flush()
+                    }
+                }
+                conn.disconnect()
+                if (destFile.exists()) destFile.delete()
+                if (!tmpFile.renameTo(destFile)) {
+                    tmpFile.copyTo(destFile, overwrite = true)
+                    tmpFile.delete()
+                }
+                synchronized(updateLock) {
+                    updateProgressState = updateProgressState.copy(
+                        status = "ready",
+                        downloaded = downloaded,
+                        total = if (total > 0L) total else downloaded,
+                        speedBps = 0L,
+                    )
+                }
+            } catch (e: Exception) {
+                tmpFile.delete()
+                synchronized(updateLock) {
+                    updateProgressState = updateProgressState.copy(
+                        status = "error",
+                        speedBps = 0L,
+                        error = e.message ?: "下载失败",
+                    )
+                }
+            }
+        }
+        return updateProgressJson()
     }
 
     private fun JsonElement?.jStr(): String = (this as? JsonPrimitive)?.contentOrNull.orEmpty()

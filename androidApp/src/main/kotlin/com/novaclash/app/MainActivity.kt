@@ -15,6 +15,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.remember
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import com.novaclash.android.AndroidActivityBridge
 import com.novaclash.android.AndroidBackend
 import com.novaclash.android.AndroidVpnController
@@ -149,6 +150,25 @@ class MainActivity : ComponentActivity() {
                     }
                 }.getOrDefault(false)
             }
+        }
+
+        override fun installApk(path: String): Boolean {
+            val file = java.io.File(path)
+            if (!file.exists()) return false
+            return runCatching {
+                val uri = FileProvider.getUriForFile(
+                    this@MainActivity,
+                    "${packageName}.fileprovider",
+                    file
+                )
+                val intent = Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(uri, "application/vnd.android.package-archive")
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                startActivity(intent)
+                true
+            }.getOrDefault(false)
         }
     }
 

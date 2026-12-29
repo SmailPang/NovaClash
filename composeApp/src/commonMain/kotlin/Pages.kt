@@ -266,7 +266,7 @@ private val aboutMarkdown = """
 
 ## 版本与技术栈
 
-- **应用版本**：`v0.1.0-rc8`
+- **应用版本**：`v0.1.0-rc9`
 - **代理内核**：`Mihomo (Clash.Meta)`
 - **桌面框架**：`Tauri v2` · `Compose Multiplatform`
 - **界面组件**：`Miuix 0.9.5-rc06`
@@ -434,7 +434,7 @@ private fun sections(page: String?, settings: JsonObject): List<Section> = when 
                 Link("高级配置", "网络、DNS、虚拟网卡、域名嗅探与时间同步")
             )
         )
-        add(Section("其他", Link("免责声明", "使用说明、隐私与责任"), Link("关于", "NovaClash v0.1.0-rc8")))
+        add(Section("其他", Link("免责声明", "使用说明、隐私与责任"), Link("关于", "NovaClash v0.1.0-rc9")))
     }
     "外观与主题" -> listOf(
         Section("显示",
@@ -499,6 +499,37 @@ fun SettingsPage(app: ClashStore, subpage: String?, onNavigate: (String) -> Unit
                     color = MiuixTheme.colorScheme.onSurface
                 )
             }
+            val info = app.updateInfo
+            val hasUpdate = info?.flag("hasUpdate") == true
+            val updateSummary = when {
+                app.checkingUpdate -> "正在检查 GitHub 最新版本…"
+                hasUpdate -> "发现新版本 v${info?.text("latestVersion").orEmpty()}，点击查看与下载"
+                info != null -> "当前已是最新版本 (v${info.text("currentVersion").ifBlank { "0.1.0-rc9" }})"
+                else -> "当前版本 v0.1.0-rc9，点击检查更新"
+            }
+            AdaptiveCard(Modifier.fillMaxWidth()) {
+                SuperArrow(
+                    title = "检查更新",
+                    summary = updateSummary,
+                    enabled = !app.checkingUpdate,
+                    onClick = {
+                        if (hasUpdate) {
+                            app.updateDialogOpen = true
+                        } else {
+                            app.checkUpdate(silent = false)
+                        }
+                    }
+                )
+                AdaptiveDropdown(
+                    items = app.updateMirrors,
+                    title = "更新下载加速",
+                    summary = "下载缓慢时可切换加速代理节点",
+                    selectedIndex = app.updateMirrors.indexOf(app.updateMirror).coerceAtLeast(0),
+                    onSelectedIndexChange = { idx ->
+                        app.chooseUpdateMirror(app.updateMirrors[idx])
+                    }
+                )
+            }
             MarkdownCard(aboutMarkdown)
             AdaptiveCard(Modifier.fillMaxWidth()) {
                 SuperArrow(
@@ -553,7 +584,14 @@ fun SettingsPage(app: ClashStore, subpage: String?, onNavigate: (String) -> Unit
         AdaptiveCard(Modifier.fillMaxWidth()) {
             section.rows.forEach { row ->
                 when (row) {
-                    is Link -> SuperArrow(title = row.title, summary = row.summary, onClick = { onNavigate(row.title) })
+                    is Link -> {
+                        val linkSummary = if (subpage == null && row.title == "关于" && app.updateInfo?.flag("hasUpdate") == true) {
+                            "发现新版本 v${app.updateInfo?.text("latestVersion").orEmpty()}"
+                        } else {
+                            row.summary
+                        }
+                        SuperArrow(title = row.title, summary = linkSummary, onClick = { onNavigate(row.title) })
+                    }
                     is Info -> BasicComponent(title = row.title, summary = row.summary)
                     is Action -> SuperArrow(
                         title = row.title,

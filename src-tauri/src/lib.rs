@@ -20,6 +20,7 @@ mod settings;
 mod store;
 mod subscription;
 mod traffic;
+mod update;
 mod usage;
 mod logs;
 mod shortcuts;
@@ -1345,6 +1346,10 @@ pub fn run() {
             remove_subscription,
             set_active_subscription,
             active_subscription,
+            update::check_update,
+            update::download_update,
+            update::update_progress,
+            update::install_update,
         ])
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
