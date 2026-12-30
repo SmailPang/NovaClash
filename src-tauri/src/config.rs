@@ -156,6 +156,7 @@ fn build_tun_map(settings: &Settings) -> Mapping {
     let mut tun = Mapping::new();
     tun.insert("enable".into(), Value::Bool(true));
     tun.insert("stack".into(), Value::String(network.stack.clone()));
+    #[cfg(not(target_os = "macos"))]
     tun.insert("device".into(), Value::String("NovaClash".into()));
     tun.insert("auto-route".into(), Value::Bool(true));
     tun.insert("auto-detect-interface".into(), Value::Bool(true));
@@ -616,19 +617,22 @@ mod tests {
         assert_eq!(parsed["dns"]["nameserver-policy"]["+.example.invalid"], "192.0.2.3");
         s.network.dns = "profile".into();
         assert!(!build(None,&s,None,false).contains("nameserver-policy"));
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         {
-            let dir = std::env::temp_dir().join(format!("novaclash-dns-{}", uuid::Uuid::new_v4()));
-            std::fs::create_dir(&dir).unwrap();
-            let file = dir.join("test.yaml");
-            std::fs::write(&file,yaml).unwrap();
-            let binary = Path::new(env!("CARGO_MANIFEST_DIR")).join("resources/mihomo.exe");
-            let status = std::process::Command::new(binary).arg("-t").arg("-d").arg(&dir).arg("-f").arg(&file).status().unwrap();
-            assert_eq!(file.parent(),Some(dir.as_path()));
-            assert_eq!(dir.parent(),Some(std::env::temp_dir().as_path()));
-            std::fs::remove_file(&file).unwrap();
-            let _ = std::fs::remove_dir(&dir);
-            assert!(status.success());
+            let name = if cfg!(windows) { "mihomo.exe" } else { "mihomo" };
+            let binary = Path::new(env!("CARGO_MANIFEST_DIR")).join("resources").join(name);
+            if cfg!(windows) || binary.is_file() {
+                let dir = std::env::temp_dir().join(format!("novaclash-dns-{}", uuid::Uuid::new_v4()));
+                std::fs::create_dir(&dir).unwrap();
+                let file = dir.join("test.yaml");
+                std::fs::write(&file, yaml).unwrap();
+                let status = std::process::Command::new(binary).arg("-t").arg("-d").arg(&dir).arg("-f").arg(&file).status().unwrap();
+                assert_eq!(file.parent(), Some(dir.as_path()));
+                assert_eq!(dir.parent(), Some(std::env::temp_dir().as_path()));
+                std::fs::remove_file(&file).unwrap();
+                let _ = std::fs::remove_dir(&dir);
+                assert!(status.success());
+            }
         }
     }
 
@@ -701,6 +705,7 @@ mod tun_tests {
 
         let on = build(None, &Settings::default(), None, true);
         assert!(on.contains("tun:"));
+        #[cfg(not(target_os = "macos"))]
         assert!(on.contains("device: NovaClash"));
         assert!(on.contains("auto-route: true"));
     }
@@ -725,24 +730,27 @@ mod tun_tests {
         assert_eq!(parsed["ntp"]["enable"], true);
         assert_eq!(parsed["rules"][0], "DOMAIN-SUFFIX,example.org,DIRECT");
         assert_eq!(parsed["rules"][1], "MATCH,PROXY");
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         {
-            let dir = std::env::temp_dir().join(format!("novaclash-ext-{}", uuid::Uuid::new_v4()));
-            std::fs::create_dir(&dir).unwrap();
-            let file = dir.join("test.yaml");
-            std::fs::write(&file, yaml).unwrap();
-            let binary = Path::new(env!("CARGO_MANIFEST_DIR")).join("resources/mihomo.exe");
-            let status = std::process::Command::new(binary)
-                .arg("-t")
-                .arg("-d")
-                .arg(&dir)
-                .arg("-f")
-                .arg(&file)
-                .status()
-                .unwrap();
-            let _ = std::fs::remove_file(&file);
-            let _ = std::fs::remove_dir(&dir);
-            assert!(status.success());
+            let name = if cfg!(windows) { "mihomo.exe" } else { "mihomo" };
+            let binary = Path::new(env!("CARGO_MANIFEST_DIR")).join("resources").join(name);
+            if cfg!(windows) || binary.is_file() {
+                let dir = std::env::temp_dir().join(format!("novaclash-ext-{}", uuid::Uuid::new_v4()));
+                std::fs::create_dir(&dir).unwrap();
+                let file = dir.join("test.yaml");
+                std::fs::write(&file, yaml).unwrap();
+                let status = std::process::Command::new(binary)
+                    .arg("-t")
+                    .arg("-d")
+                    .arg(&dir)
+                    .arg("-f")
+                    .arg(&file)
+                    .status()
+                    .unwrap();
+                let _ = std::fs::remove_file(&file);
+                let _ = std::fs::remove_dir(&dir);
+                assert!(status.success());
+            }
         }
     }
 }

@@ -167,13 +167,17 @@ impl Network {
 }
 
 fn random_secret() -> String {
-    use std::time::{SystemTime, UNIX_EPOCH};
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|duration| duration.as_nanos())
-        .unwrap_or(0);
-    let mixed = nanos ^ ((std::process::id() as u128) << 64);
-    format!("{mixed:032x}")
+    use ring::rand::{SecureRandom, SystemRandom};
+    let mut bytes = [0u8; 16];
+    if SystemRandom::new().fill(&mut bytes).is_ok() {
+        let mut out = String::with_capacity(32);
+        for b in bytes {
+            use std::fmt::Write;
+            let _ = write!(&mut out, "{b:02x}");
+        }
+        return out;
+    }
+    uuid::Uuid::new_v4().simple().to_string()
 }
 
 fn path() -> PathBuf {

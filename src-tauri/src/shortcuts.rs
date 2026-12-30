@@ -23,7 +23,14 @@ fn valid(action: &str, combo: &str) -> bool {
             | "copyEnv"
             | "exit"
     ) && (combo.is_empty()
-        || ["Ctrl+Alt+", "Ctrl+Shift+", "Alt+Shift+"]
+        || [
+            "Ctrl+Alt+",
+            "Ctrl+Shift+",
+            "Alt+Shift+",
+            "Cmd+Shift+",
+            "Cmd+Alt+",
+            "Cmd+Ctrl+",
+        ]
             .iter()
             .any(|prefix| {
                 combo

@@ -218,7 +218,7 @@ pub(crate) async fn ensure_core(
     let binary = kernel::core_path();
     let work_dir = kernel::data_dir();
     let control = if use_service {
-        let (ctl, ctl_port, mix_port) = {
+        let (ctl, service_binary, ctl_port, mix_port) = {
             let mut kernel = state.kernel.lock().unwrap();
             if state.exiting.load(Ordering::Acquire) {
                 return Err("应用正在退出".into());
@@ -245,10 +245,10 @@ pub(crate) async fn ensure_core(
                 with_tun,
             );
             config::write(&path, &yaml)?;
-            let ctl = kernel.prepare_service_start(&binary, &work_dir, &path)?;
-            (ctl, ctl_port, mix_port)
+            let (ctl, service_bin) = kernel.prepare_service_start(&binary, &work_dir, &path)?;
+            (ctl, service_bin, ctl_port, mix_port)
         };
-        let pid = service_ipc::start_core(&binary, &work_dir, &path).await?;
+        let pid = service_ipc::start_core(&service_binary, &work_dir, &path).await?;
         if state.exiting.load(Ordering::Acquire) {
             let _ = service_ipc::stop_core().await;
             return Err("应用正在退出".into());
@@ -529,7 +529,11 @@ async fn monitor_core(app: tauri::AppHandle) {
         state.meter.reset();
         let result = host::set_system_proxy("127.0.0.1", mixed_port, false, None, None);
         let message = if result.is_err() {
-            "内核意外退出，系统代理恢复失败，请检查 Windows 设置"
+            if cfg!(target_os = "macos") {
+                "内核意外退出，系统代理恢复失败，请检查 macOS 网络代理设置"
+            } else {
+                "内核意外退出，系统代理恢复失败，请检查 Windows 设置"
+            }
         } else {
             "内核意外退出，请检查配置后重试"
         };
@@ -1375,6 +1379,10 @@ pub fn run() {
                 if code.is_none() && !app.state::<AppState>().exiting.load(Ordering::Acquire) {
                     api.prevent_exit();
                 }
+            }
+            #[cfg(target_os = "macos")]
+            tauri::RunEvent::Reopen { .. } => {
+                desktop::show(app);
             }
             tauri::RunEvent::Exit => {
                 let state = app.state::<AppState>();

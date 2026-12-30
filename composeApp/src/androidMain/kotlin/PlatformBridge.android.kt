@@ -63,6 +63,8 @@ private val flagCache = ConcurrentHashMap<String, ImageBitmap>()
 
 actual fun isMobile(): Boolean = true
 
+actual fun isMacOS(): Boolean = false
+
 @Composable
 actual fun PlatformBackHandler(enabled: Boolean, onBack: () -> Unit) {
     NavigationBackHandler(

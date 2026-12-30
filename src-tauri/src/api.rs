@@ -28,7 +28,8 @@ pub(crate) fn request(control: &Control, method: reqwest::Method, path: &str) ->
 /// Waits until the controller answers, which also means the config was accepted.
 pub async fn wait_ready(control: &Control, tries: u32) -> Result<(), String> {
     let mut last = String::from("core did not answer");
-    for _ in 0..tries {
+    let attempts = tries.saturating_mul(5).max(1);
+    for _ in 0..attempts {
         match request(control, reqwest::Method::GET, "/version")
             .send()
             .await
@@ -37,7 +38,7 @@ pub async fn wait_ready(control: &Control, tries: u32) -> Result<(), String> {
             Ok(response) => last = format!("core answered {}", response.status()),
             Err(error) => last = error.to_string(),
         }
-        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }
     Err(last)
 }

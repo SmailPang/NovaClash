@@ -17,6 +17,11 @@ actual fun isDesktop(): Boolean = isDesktopJs()
 
 actual fun isMobile(): Boolean = false
 
+@JsFun("() => /Mac|Macintosh/i.test((navigator.userAgentData?.platform || navigator.platform || navigator.userAgent || ''))")
+private external fun isMacJs(): Boolean
+
+actual fun isMacOS(): Boolean = isMacJs()
+
 @androidx.compose.runtime.Composable
 actual fun PlatformBackHandler(enabled: Boolean, onBack: () -> Unit) {}
 
