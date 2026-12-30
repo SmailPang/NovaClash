@@ -1,7 +1,7 @@
 {
   "name": "novaclash",
   "private": true,
-  "version": "0.1.0-rc10",
+  "version": "0.1.0-rc11",
   "scripts": {
     "dev": "node scripts/gradle.mjs :composeApp:wasmJsBrowserDevelopmentRun --continuous",
     "build": "node scripts/gradle.mjs syncDist",

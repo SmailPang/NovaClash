@@ -761,7 +761,7 @@ class ClashStore(private val scope: CoroutineScope) {
                     }
                     updateDialogOpen = true
                 } else if (!silent) {
-                    val ver = res.text("currentVersion").ifBlank { "0.1.0-rc10" }
+                    val ver = res.text("currentVersion").ifBlank { "0.1.0-rc11" }
                     message = "当前已是最新版本 (v$ver)"
                 }
             } catch (e: CancellationException) {

@@ -69,7 +69,7 @@ interface AndroidActivityBridge {
 
 object AndroidBackend {
     private const val TAG = "NovaClashBackend"
-    private const val CURRENT_VERSION = "0.1.0-rc10"
+    private const val CURRENT_VERSION = "0.1.0-rc11"
     private const val REPO_RELEASES_API = "https://api.github.com/repos/SmailPang/NovaClash/releases?per_page=10"
     const val CONTROLLER_HOST = "127.0.0.1"
     const val CONTROLLER_PORT = 47891

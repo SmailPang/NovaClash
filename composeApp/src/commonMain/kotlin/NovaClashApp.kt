@@ -1260,7 +1260,7 @@ private fun formatUpdateBytes(bytes: Long): String {
 private fun UpdateDialog(app: ClashStore) {
     val info = app.updateInfo
     val latestVer = info?.text("latestVersion").orEmpty()
-    val currentVer = info?.text("currentVersion").orEmpty().ifBlank { "0.1.0-rc10" }
+    val currentVer = info?.text("currentVersion").orEmpty().ifBlank { "0.1.0-rc11" }
     val notes = info?.text("notes").orEmpty().trim()
     val assetName = info?.text("assetName").orEmpty()
     val assetSize = info?.text("assetSize")?.toLongOrNull() ?: 0L
