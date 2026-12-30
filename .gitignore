@@ -51,6 +51,7 @@ plugins/
 src-tauri/resources/mihomo.exe
 src-tauri/resources/mihomo
 src-tauri/resources/novaclash-service.exe
+src-tauri/resources/novaclash-service
 src-tauri/resources/geoip.metadb
 src-tauri/resources/GeoSite.dat
 src-tauri/resources/Country.mmdb

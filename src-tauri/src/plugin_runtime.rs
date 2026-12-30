@@ -239,7 +239,13 @@ fn save_secrets(plugin_id: &str, map: &BTreeMap<String, String>) -> Result<(), S
     }
     let json = serde_json::to_vec(map).map_err(|e| e.to_string())?;
     let protected = dpapi_protect(&json)?;
-    std::fs::write(path, protected).map_err(|e| e.to_string())
+    std::fs::write(&path, protected).map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+    }
+    Ok(())
 }
 
 pub fn clear_account_secrets(plugin_id: &str, account_id: &str) {
@@ -265,7 +271,23 @@ fn derived_device_id(manifest_id: &str) -> String {
                 std::env::var("COMPUTERNAME").unwrap_or_else(|_| "windows-host".into())
             })
     };
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    let host_seed = {
+        std::process::Command::new("/usr/sbin/ioreg")
+            .args(["-rd1", "-c", "IOPlatformExpertDevice"])
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .and_then(|o| {
+                let text = String::from_utf8_lossy(&o.stdout);
+                text.lines()
+                    .find(|l| l.contains("IOPlatformUUID"))
+                    .and_then(|l| l.split('"').nth(3))
+                    .map(str::to_string)
+            })
+            .unwrap_or_else(|| std::env::var("HOSTNAME").unwrap_or_else(|_| "macos-host".into()))
+    };
+    #[cfg(not(any(windows, target_os = "macos")))]
     let host_seed = std::env::var("HOSTNAME").unwrap_or_else(|_| "unix-host".into());
 
     let mut hasher = Sha256::new();

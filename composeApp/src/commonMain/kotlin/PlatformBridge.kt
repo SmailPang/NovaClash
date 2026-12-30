@@ -8,6 +8,7 @@ import top.yukonga.miuix.kmp.blur.Backdrop
 
 expect fun isDesktop(): Boolean
 expect fun isMobile(): Boolean
+expect fun isMacOS(): Boolean
 @Composable
 expect fun PlatformBackHandler(enabled: Boolean, onBack: () -> Unit)
 @Composable

@@ -14,7 +14,13 @@ pub fn is_elevated() -> bool {
         .unwrap_or(false)
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+pub fn is_elevated() -> bool {
+    // SAFETY: `geteuid` is always safe to call and has no preconditions.
+    unsafe { libc::geteuid() == 0 }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn is_elevated() -> bool {
     // Unix asks for the capability at the point of use, not up front.
     true
@@ -39,7 +45,28 @@ pub fn relaunch_as_admin() -> Result<(), String> {
         })
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+pub fn relaunch_as_admin() -> Result<(), String> {
+    let exe = std::env::current_exe().map_err(|error| error.to_string())?;
+    let sh_escaped = exe.to_string_lossy().replace('\'', "'\\''");
+    let shell_cmd = format!("cd /tmp && '{sh_escaped}' >/dev/null 2>&1 &");
+    let as_escaped = shell_cmd.replace('\\', "\\\\").replace('"', "\\\"");
+    let script = format!("do shell script \"{as_escaped}\" with administrator privileges");
+    std::process::Command::new("/usr/bin/osascript")
+        .current_dir("/tmp")
+        .args(["-e", &script])
+        .status()
+        .map_err(|error| error.to_string())
+        .and_then(|status| {
+            if status.success() {
+                Ok(())
+            } else {
+                Err("管理员授权被取消".to_string())
+            }
+        })
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn relaunch_as_admin() -> Result<(), String> {
     Err("这个平台不需要提权重启".to_string())
 }

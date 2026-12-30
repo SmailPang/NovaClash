@@ -131,6 +131,7 @@ fn build_http_client(timeout_secs: u64, mixed_port: Option<u16>) -> Result<reqwe
     builder.build().map_err(|e| format!("初始化 HTTP 客户端失败：{e}"))
 }
 
+#[cfg(not(target_os = "macos"))]
 fn is_portable_install() -> bool {
     std::env::current_exe()
         .ok()
@@ -192,29 +193,54 @@ pub async fn check_update(state: State<'_, AppState>) -> Result<UpdateCheckResul
         .find(|r| !r.draft)
         .ok_or_else(|| "仓库暂无可用发布版本".to_string())?;
 
-    let portable = is_portable_install();
-    let asset = if portable {
+    #[cfg(target_os = "macos")]
+    let asset = {
+        let arch_hints: &[&str] = if cfg!(target_arch = "aarch64") {
+            &["aarch64", "arm64", "apple-silicon"]
+        } else {
+            &["x64", "x86_64", "intel"]
+        };
         latest
             .assets
             .iter()
-            .find(|a| a.name.to_ascii_lowercase().ends_with("portable.zip"))
+            .find(|a| {
+                let lower = a.name.to_ascii_lowercase();
+                lower.ends_with(".dmg") && arch_hints.iter().any(|h| lower.contains(h))
+            })
             .or_else(|| {
                 latest
                     .assets
                     .iter()
-                    .find(|a| a.name.to_ascii_lowercase().ends_with("-setup.exe"))
+                    .find(|a| a.name.to_ascii_lowercase().ends_with(".dmg"))
             })
-    } else {
-        latest
-            .assets
-            .iter()
-            .find(|a| a.name.to_ascii_lowercase().ends_with("-setup.exe"))
-            .or_else(|| {
-                latest
-                    .assets
-                    .iter()
-                    .find(|a| a.name.to_ascii_lowercase().ends_with(".exe"))
-            })
+    };
+
+    #[cfg(not(target_os = "macos"))]
+    let asset = {
+        let portable = is_portable_install();
+        if portable {
+            latest
+                .assets
+                .iter()
+                .find(|a| a.name.to_ascii_lowercase().ends_with("portable.zip"))
+                .or_else(|| {
+                    latest
+                        .assets
+                        .iter()
+                        .find(|a| a.name.to_ascii_lowercase().ends_with("-setup.exe"))
+                })
+        } else {
+            latest
+                .assets
+                .iter()
+                .find(|a| a.name.to_ascii_lowercase().ends_with("-setup.exe"))
+                .or_else(|| {
+                    latest
+                        .assets
+                        .iter()
+                        .find(|a| a.name.to_ascii_lowercase().ends_with(".exe"))
+                })
+        }
     };
 
     let latest_ver = latest.tag_name.trim_start_matches('v').to_string();
@@ -369,6 +395,13 @@ pub fn install_update(path: String) -> Result<bool, String> {
                 .spawn()
                 .map_err(|e| format!("打开目录失败：{e}"))?;
         }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("/usr/bin/open")
+            .arg(&target)
+            .spawn()
+            .map_err(|e| format!("打开安装包失败：{e}"))?;
     }
     Ok(true)
 }

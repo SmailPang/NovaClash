@@ -277,7 +277,599 @@ mod imp {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+mod imp {
+    use std::path::PathBuf;
+    use std::process::Command;
+    use std::sync::Mutex;
+
+    const AGENT_LABEL: &str = if cfg!(debug_assertions) {
+        "com.novaclash.app.dev"
+    } else {
+        "com.novaclash.app"
+    };
+
+    const DEFAULT_MAC_BYPASS: &[&str] = &[
+        "127.0.0.1",
+        "localhost",
+        "*.local",
+        "169.254/16",
+        "10.0.0.0/8",
+        "172.16.0.0/12",
+        "192.168.0.0/16",
+        "::1",
+        "timestamp.apple.com",
+        "sequoia.apple.com",
+        "seed-sequoia.siri.apple.com",
+    ];
+
+    #[derive(Clone, Debug, Default, PartialEq, Eq)]
+    struct ProxyEntry {
+        enabled: bool,
+        server: String,
+        port: u16,
+    }
+
+    #[derive(Clone, Debug, Default)]
+    struct ServiceSnapshot {
+        service: String,
+        http: ProxyEntry,
+        https: ProxyEntry,
+        socks: ProxyEntry,
+        bypass: Vec<String>,
+    }
+
+    static PREVIOUS: Mutex<Option<(String, u16, Vec<ServiceSnapshot>)>> = Mutex::new(None);
+
+    fn run_networksetup(args: &[&str]) -> Result<String, String> {
+        let output = Command::new("/usr/sbin/networksetup")
+            .args(args)
+            .output()
+            .map_err(|e| format!("无法执行 networksetup：{e}"))?;
+        if output.status.success() {
+            Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+        } else {
+            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+            let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+            let detail = if !stderr.is_empty() { stderr } else { stdout };
+            Err(if detail.is_empty() {
+                format!("networksetup 退出码 {:?}", output.status.code())
+            } else {
+                detail
+            })
+        }
+    }
+
+    fn parse_network_services(raw: &str) -> Vec<String> {
+        raw.lines()
+            .skip(1)
+            .map(str::trim)
+            .filter(|line| !line.is_empty() && !line.starts_with('*'))
+            .map(str::to_string)
+            .collect()
+    }
+
+    fn parse_default_interface(raw: &str) -> Option<String> {
+        raw.lines().find_map(|line| {
+            let trimmed = line.trim();
+            trimmed
+                .strip_prefix("interface:")
+                .map(|v| v.trim().to_string())
+                .filter(|v| !v.is_empty())
+        })
+    }
+
+    fn parse_service_for_device(order_output: &str, device: &str) -> Option<String> {
+        let mut current_service: Option<String> = None;
+        for line in order_output.lines() {
+            let trimmed = line.trim();
+            if trimmed.starts_with('(') {
+                if let Some(idx) = trimmed.find(')') {
+                    let header = trimmed[1..idx].trim();
+                    if header.chars().all(|c| c.is_ascii_digit()) {
+                        let name = trimmed[idx + 1..].trim();
+                        if !name.is_empty() && !name.starts_with('*') {
+                            current_service = Some(name.to_string());
+                        } else {
+                            current_service = None;
+                        }
+                        continue;
+                    }
+                }
+            }
+            if let Some(svc) = current_service.as_ref() {
+                if let Some(dev_pos) = trimmed.find("Device:") {
+                    let dev = trimmed[dev_pos + "Device:".len()..]
+                        .trim()
+                        .trim_end_matches(')')
+                        .trim();
+                    if dev == device {
+                        return Some(svc.clone());
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    fn target_network_services() -> Result<Vec<String>, String> {
+        // Fast path: only configure the active default-route network service (e.g. Ethernet / Wi-Fi)
+        // instead of iterating every inactive bridge/USB service.
+        if let Ok(route_out) = Command::new("/sbin/route")
+            .args(["-n", "get", "default"])
+            .output()
+        {
+            if route_out.status.success() {
+                let text = String::from_utf8_lossy(&route_out.stdout);
+                if let Some(device) = parse_default_interface(&text) {
+                    if let Ok(order_out) = run_networksetup(&["-listnetworkserviceorder"]) {
+                        if let Some(service) = parse_service_for_device(&order_out, &device) {
+                            return Ok(vec![service]);
+                        }
+                    }
+                }
+            }
+        }
+        let out = run_networksetup(&["-listallnetworkservices"])?;
+        let services: Vec<String> = parse_network_services(&out)
+            .into_iter()
+            .filter(|s| !s.eq_ignore_ascii_case("Thunderbolt Bridge"))
+            .collect();
+        if services.is_empty() {
+            let all = parse_network_services(&out);
+            if all.is_empty() {
+                return Err("未找到可用的 macOS 网络服务".into());
+            }
+            return Ok(all);
+        }
+        Ok(services)
+    }
+
+    fn parse_proxy_entry(raw: &str) -> ProxyEntry {
+        let mut entry = ProxyEntry::default();
+        for line in raw.lines() {
+            let Some((k, v)) = line.split_once(':') else {
+                continue;
+            };
+            let key = k.trim();
+            let val = v.trim();
+            match key {
+                "Enabled" => entry.enabled = val.eq_ignore_ascii_case("Yes"),
+                "Server" => entry.server = val.to_string(),
+                "Port" => entry.port = val.parse().unwrap_or(0),
+                _ => {}
+            }
+        }
+        entry
+    }
+
+    fn query_proxy(flag: &str, service: &str) -> ProxyEntry {
+        run_networksetup(&[flag, service])
+            .map(|out| parse_proxy_entry(&out))
+            .unwrap_or_default()
+    }
+
+    fn query_bypass(service: &str) -> Vec<String> {
+        let Ok(out) = run_networksetup(&["-getproxybypassdomains", service]) else {
+            return Vec::new();
+        };
+        let lines: Vec<String> = out
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .map(str::to_string)
+            .collect();
+        if lines
+            .first()
+            .is_some_and(|l| l.starts_with("There aren't any bypass domains"))
+        {
+            return Vec::new();
+        }
+        lines
+    }
+
+    fn snapshot_service(service: &str) -> ServiceSnapshot {
+        std::thread::scope(|s| {
+            let h_http = s.spawn(|| query_proxy("-getwebproxy", service));
+            let h_https = s.spawn(|| query_proxy("-getsecurewebproxy", service));
+            let h_socks = s.spawn(|| query_proxy("-getsocksfirewallproxy", service));
+            let h_bypass = s.spawn(|| query_bypass(service));
+            ServiceSnapshot {
+                service: service.to_string(),
+                http: h_http.join().unwrap_or_default(),
+                https: h_https.join().unwrap_or_default(),
+                socks: h_socks.join().unwrap_or_default(),
+                bypass: h_bypass.join().unwrap_or_default(),
+            }
+        })
+    }
+
+    fn matches_target(entry: &ProxyEntry, host: &str, port: u16) -> bool {
+        entry.enabled && entry.port == port && entry.server.eq_ignore_ascii_case(host)
+    }
+
+    fn format_bypass_domains(bypass: Option<&str>) -> Vec<String> {
+        let parsed: Vec<String> = bypass
+            .map(|raw| {
+                raw.lines()
+                    .flat_map(|l| l.split([';', ',']))
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("<local>"))
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
+        if parsed.is_empty() {
+            DEFAULT_MAC_BYPASS.iter().map(|s| (*s).to_string()).collect()
+        } else {
+            parsed
+        }
+    }
+
+    fn restore_proxy_entry(
+        set_flag: &str,
+        state_flag: &str,
+        service: &str,
+        entry: &ProxyEntry,
+    ) -> Result<(), String> {
+        if entry.enabled && !entry.server.is_empty() && entry.port > 0 {
+            let port_str = entry.port.to_string();
+            run_networksetup(&[set_flag, service, &entry.server, &port_str])?;
+            run_networksetup(&[state_flag, service, "on"])?;
+        } else {
+            run_networksetup(&[state_flag, service, "off"])?;
+        }
+        Ok(())
+    }
+
+    fn parse_scutil_proxy(raw: &str) -> (bool, Option<(String, u16)>, Option<(String, u16)>) {
+        let mut http_en = false;
+        let mut http_host = String::new();
+        let mut http_port: u16 = 0;
+        let mut https_en = false;
+        let mut socks_en = false;
+        let mut socks_host = String::new();
+        let mut socks_port: u16 = 0;
+
+        for line in raw.lines() {
+            let Some((k, v)) = line.split_once(':') else {
+                continue;
+            };
+            let key = k.trim();
+            let val = v.trim();
+            match key {
+                "HTTPEnable" => http_en = val == "1",
+                "HTTPProxy" => http_host = val.to_string(),
+                "HTTPPort" => http_port = val.parse().unwrap_or(0),
+                "HTTPSEnable" => https_en = val == "1",
+                "SOCKSEnable" => socks_en = val == "1",
+                "SOCKSProxy" => socks_host = val.to_string(),
+                "SOCKSPort" => socks_port = val.parse().unwrap_or(0),
+                _ => {}
+            }
+        }
+        let any_enabled = http_en || https_en || socks_en;
+        let http = if http_en && !http_host.is_empty() && http_port > 0 {
+            Some((http_host, http_port))
+        } else {
+            None
+        };
+        let socks = if socks_en && !socks_host.is_empty() && socks_port > 0 {
+            Some((socks_host, socks_port))
+        } else {
+            None
+        };
+        (any_enabled, http, socks)
+    }
+
+    fn scutil_proxy_output() -> Option<String> {
+        let output = Command::new("/usr/sbin/scutil")
+            .arg("--proxy")
+            .output()
+            .ok()?;
+        if output.status.success() {
+            Some(String::from_utf8_lossy(&output.stdout).into_owned())
+        } else {
+            None
+        }
+    }
+
+    pub fn owns_proxy(port: u16) -> bool {
+        let Some(raw) = scutil_proxy_output() else {
+            return false;
+        };
+        let (_, http, socks) = parse_scutil_proxy(&raw);
+        let is_local = |h: &str| h == "127.0.0.1" || h.eq_ignore_ascii_case("localhost");
+        http.is_some_and(|(h, p)| is_local(&h) && p == port)
+            || socks.is_some_and(|(h, p)| is_local(&h) && p == port)
+    }
+
+    pub fn system_proxy_enabled() -> bool {
+        let Some(raw) = scutil_proxy_output() else {
+            return false;
+        };
+        let (enabled, _, _) = parse_scutil_proxy(&raw);
+        enabled
+    }
+
+    pub fn set_system_proxy(
+        host: &str,
+        port: u16,
+        enable: bool,
+        bypass: Option<&str>,
+        _pac_url: Option<&str>,
+    ) -> Result<(), String> {
+        let services = target_network_services()?;
+        let mut saved = PREVIOUS.lock().unwrap();
+        let port_str = port.to_string();
+
+        if !enable {
+            let mut last_err = None;
+            let mut succeeded = 0usize;
+            if let Some((owner_host, owner_port, snapshots)) = saved.take() {
+                for snap in snapshots {
+                    let cur_http = query_proxy("-getwebproxy", &snap.service);
+                    let cur_https = query_proxy("-getsecurewebproxy", &snap.service);
+                    let cur_socks = query_proxy("-getsocksfirewallproxy", &snap.service);
+                    let mut ok = true;
+                    if matches_target(&cur_http, &owner_host, owner_port)
+                        || matches_target(&cur_http, host, port)
+                    {
+                        let target = if matches_target(&snap.http, &owner_host, owner_port) {
+                            ProxyEntry::default()
+                        } else {
+                            snap.http.clone()
+                        };
+                        if let Err(e) = restore_proxy_entry(
+                            "-setwebproxy",
+                            "-setwebproxystate",
+                            &snap.service,
+                            &target,
+                        ) {
+                            last_err = Some(e);
+                            ok = false;
+                        }
+                    }
+                    if matches_target(&cur_https, &owner_host, owner_port)
+                        || matches_target(&cur_https, host, port)
+                    {
+                        let target = if matches_target(&snap.https, &owner_host, owner_port) {
+                            ProxyEntry::default()
+                        } else {
+                            snap.https.clone()
+                        };
+                        if let Err(e) = restore_proxy_entry(
+                            "-setsecurewebproxy",
+                            "-setsecurewebproxystate",
+                            &snap.service,
+                            &target,
+                        ) {
+                            last_err = Some(e);
+                            ok = false;
+                        }
+                    }
+                    if matches_target(&cur_socks, &owner_host, owner_port)
+                        || matches_target(&cur_socks, host, port)
+                    {
+                        let target = if matches_target(&snap.socks, &owner_host, owner_port) {
+                            ProxyEntry::default()
+                        } else {
+                            snap.socks.clone()
+                        };
+                        if let Err(e) = restore_proxy_entry(
+                            "-setsocksfirewallproxy",
+                            "-setsocksfirewallproxystate",
+                            &snap.service,
+                            &target,
+                        ) {
+                            last_err = Some(e);
+                            ok = false;
+                        }
+                    }
+                    if !snap.bypass.is_empty() {
+                        let mut args: Vec<&str> = vec!["-setproxybypassdomains", &snap.service];
+                        args.extend(snap.bypass.iter().map(String::as_str));
+                        let _ = run_networksetup(&args);
+                    }
+                    if ok {
+                        succeeded += 1;
+                    }
+                }
+            } else {
+                for service in &services {
+                    let cur_http = query_proxy("-getwebproxy", service);
+                    let cur_https = query_proxy("-getsecurewebproxy", service);
+                    let cur_socks = query_proxy("-getsocksfirewallproxy", service);
+                    let mut touched = false;
+                    if matches_target(&cur_http, host, port) {
+                        touched = true;
+                        if let Err(e) = run_networksetup(&["-setwebproxystate", service, "off"]) {
+                            last_err = Some(e);
+                        } else {
+                            succeeded += 1;
+                        }
+                    }
+                    if matches_target(&cur_https, host, port) {
+                        touched = true;
+                        if let Err(e) =
+                            run_networksetup(&["-setsecurewebproxystate", service, "off"])
+                        {
+                            last_err = Some(e);
+                        } else {
+                            succeeded += 1;
+                        }
+                    }
+                    if matches_target(&cur_socks, host, port) {
+                        touched = true;
+                        if let Err(e) =
+                            run_networksetup(&["-setsocksfirewallproxystate", service, "off"])
+                        {
+                            last_err = Some(e);
+                        } else {
+                            succeeded += 1;
+                        }
+                    }
+                    if !touched {
+                        succeeded += 1;
+                    }
+                }
+            }
+            if succeeded == 0 {
+                if let Some(err) = last_err {
+                    return Err(format!("关闭 macOS 系统代理失败：{err}"));
+                }
+            }
+            return Ok(());
+        }
+
+        let bypass_list = format_bypass_domains(bypass);
+        let mut snapshots = Vec::new();
+        let mut succeeded = 0usize;
+        let mut last_err = None;
+
+        for service in &services {
+            if saved.is_none() {
+                snapshots.push(snapshot_service(service));
+            }
+            // `-set*proxy` automatically enables the proxy state on macOS, avoiding 3 redundant calls.
+            let res = run_networksetup(&["-setwebproxy", service, host, &port_str])
+                .and_then(|_| run_networksetup(&["-setsecurewebproxy", service, host, &port_str]))
+                .and_then(|_| {
+                    run_networksetup(&["-setsocksfirewallproxy", service, host, &port_str])
+                })
+                .and_then(|_| {
+                    let mut args: Vec<&str> = vec!["-setproxybypassdomains", service];
+                    args.extend(bypass_list.iter().map(String::as_str));
+                    run_networksetup(&args)
+                });
+            match res {
+                Ok(_) => succeeded += 1,
+                Err(e) => last_err = Some(e),
+            }
+        }
+
+        if succeeded == 0 {
+            return Err(format!(
+                "设置 macOS 系统代理失败：{}",
+                last_err.unwrap_or_else(|| "无可用网络服务".into())
+            ));
+        }
+
+        if let Some(entry) = saved.as_mut() {
+            entry.0 = host.to_string();
+            entry.1 = port;
+        } else {
+            *saved = Some((host.to_string(), port, snapshots));
+        }
+        Ok(())
+    }
+
+    fn launch_agent_path() -> Result<PathBuf, String> {
+        let home = std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .ok_or_else(|| "无法读取用户主目录".to_string())?;
+        Ok(home
+            .join("Library")
+            .join("LaunchAgents")
+            .join(format!("{AGENT_LABEL}.plist")))
+    }
+
+    fn xml_escape(s: &str) -> String {
+        s.replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;")
+            .replace('"', "&quot;")
+            .replace('\'', "&apos;")
+    }
+
+    fn plist_content(exe: &str) -> String {
+        let escaped_exe = xml_escape(exe);
+        format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>{AGENT_LABEL}</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>{escaped_exe}</string>
+    </array>
+    <key>RunAtLoad</key>
+    <true/>
+</dict>
+</plist>
+"#
+        )
+    }
+
+    pub fn set_auto_launch(exe: &str, enable: bool) -> Result<(), String> {
+        let path = launch_agent_path()?;
+        if enable {
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent).map_err(|e| format!("无法创建 LaunchAgents 目录：{e}"))?;
+            }
+            std::fs::write(&path, plist_content(exe))
+                .map_err(|e| format!("无法写入开机自启配置：{e}"))
+        } else {
+            match std::fs::remove_file(&path) {
+                Ok(()) => Ok(()),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                Err(e) => Err(format!("无法移除开机自启配置：{e}")),
+            }
+        }
+    }
+
+    pub fn auto_launch_enabled() -> bool {
+        let Ok(path) = launch_agent_path() else {
+            return false;
+        };
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            return false;
+        };
+        let Ok(exe) = std::env::current_exe() else {
+            return false;
+        };
+        let needle = format!("<string>{}</string>", xml_escape(&exe.to_string_lossy()));
+        text.contains(&needle)
+    }
+
+    #[test]
+    fn parses_networksetup_and_scutil_outputs() {
+        let services = parse_network_services(
+            "An asterisk (*) denotes that a network service is disabled.\nWi-Fi\n*Bluetooth PAN\nUSB 10/100/1000 LAN\n",
+        );
+        assert_eq!(services, vec!["Wi-Fi", "USB 10/100/1000 LAN"]);
+
+        let entry = parse_proxy_entry("Enabled: Yes\nServer: 127.0.0.1\nPort: 7890\nAuthenticated Proxy Enabled: 0\n");
+        assert!(matches_target(&entry, "127.0.0.1", 7890));
+        assert!(!matches_target(&entry, "127.0.0.1", 7891));
+
+        let (enabled, http, socks) = parse_scutil_proxy(
+            "<dictionary> {\n  HTTPEnable : 1\n  HTTPPort : 7890\n  HTTPProxy : 127.0.0.1\n  SOCKSEnable : 1\n  SOCKSPort : 7890\n  SOCKSProxy : 127.0.0.1\n}\n",
+        );
+        assert!(enabled);
+        assert_eq!(http, Some(("127.0.0.1".to_string(), 7890)));
+        assert_eq!(socks, Some(("127.0.0.1".to_string(), 7890)));
+
+        let bypass = format_bypass_domains(Some("localhost;127.*;<local>\n10.*"));
+        assert_eq!(bypass, vec!["localhost", "127.*", "10.*"]);
+
+        assert_eq!(
+            parse_default_interface("   route to: default\n  interface: en0\n"),
+            Some("en0".to_string())
+        );
+        assert_eq!(
+            parse_service_for_device(
+                "(1) Ethernet\n(Hardware Port: Ethernet, Device: en0)\n\n(2) Wi-Fi\n(Hardware Port: Wi-Fi, Device: en1)\n",
+                "en0"
+            ),
+            Some("Ethernet".to_string())
+        );
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 mod imp {
     pub fn owns_proxy(_port: u16) -> bool {
         false

@@ -22,7 +22,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.utils.PagerNavigationSpringSpec
 import androidx.compose.foundation.text.input.OutputTransformation
@@ -69,6 +71,7 @@ import top.yukonga.miuix.kmp.material.GlassColorLayer
 import top.yukonga.miuix.kmp.material.GlassDefaults
 import top.yukonga.miuix.kmp.material.GlassMaterial
 import top.yukonga.miuix.kmp.material.GlassShape
+import top.yukonga.miuix.kmp.preference.WindowDropdownPreference
 import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.*
 import top.yukonga.miuix.kmp.window.WindowDialog
@@ -259,6 +262,7 @@ private fun NovaClash(app: ClashStore, hasCustomBg: Boolean = false, bgBitmap: I
         if (idx != 5) settingsStack = emptyList()
     }
     val mobile = isMobile()
+    val macDesktop = app.desktop && isMacOS()
     PlatformBackHandler(enabled = settingsStack.isNotEmpty() || (mobile && page != 0)) {
         if (settingsStack.isNotEmpty()) {
             settingsStack = settingsStack.dropLast(1)
@@ -291,8 +295,19 @@ private fun NovaClash(app: ClashStore, hasCustomBg: Boolean = false, bgBitmap: I
         Row(Modifier.fillMaxSize()) {
             if (wide) {
                 val railHeader: @Composable () -> Unit = {
+                    val headerDragMod = if (!macDesktop) Modifier else Modifier.pointerInput(Unit) {
+                        detectDragGestures(onDragStart = { app.window("start_dragging") }) { _, _ -> }
+                    }
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(start = 18.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .then(headerDragMod)
+                            .padding(
+                                start = 18.dp,
+                                end = 12.dp,
+                                top = if (macDesktop) 42.dp else 8.dp,
+                                bottom = 8.dp
+                            ),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
@@ -331,7 +346,7 @@ private fun NovaClash(app: ClashStore, hasCustomBg: Boolean = false, bgBitmap: I
                 }
                 val railContent: @Composable () -> Unit = {
                     Column(
-                        modifier = Modifier.heightIn(min = (height - 100.dp).coerceAtLeast(0.dp)),
+                        modifier = Modifier.heightIn(min = (height - if (macDesktop) 134.dp else 100.dp).coerceAtLeast(0.dp)),
                         verticalArrangement = Arrangement.SpaceBetween
                     ) {
                         Column {
@@ -594,7 +609,7 @@ private fun NovaClash(app: ClashStore, hasCustomBg: Boolean = false, bgBitmap: I
                         color = if (transparentSurface) Color.Transparent else MiuixTheme.colorScheme.surface,
                         modifier = dragMod,
                         actions = {
-                            if (app.desktop) {
+                            if (app.desktop && !macDesktop) {
                                 IconButton(onClick = { app.window("minimize") }) {
                                     Box(
                                         modifier = Modifier
@@ -1261,14 +1276,18 @@ private fun UpdateDialog(app: ClashStore) {
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (notes.isNotBlank()) {
-                val previewNotes = remember(notes) {
-                    if (notes.length > 420) notes.take(420).trimEnd() + "…" else notes
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 160.dp)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    Text(
+                        text = notes,
+                        style = MiuixTheme.textStyles.body2,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                    )
                 }
-                Text(
-                    text = previewNotes,
-                    style = MiuixTheme.textStyles.body2,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-                )
             }
             if (assetName.isNotBlank()) {
                 Text(
@@ -1277,10 +1296,10 @@ private fun UpdateDialog(app: ClashStore) {
                     color = MiuixTheme.colorScheme.onSurfaceVariantActions
                 )
             }
-            AdaptiveDropdown(
+            WindowDropdownPreference(
                 items = app.updateMirrors,
                 title = "下载线路",
-                summary = "GitHub 下载慢可切换 gh-proxy.com / ghfast.top",
+                summary = "如遇无法直连请尝试切换",
                 enabled = !downloading,
                 selectedIndex = app.updateMirrors.indexOf(app.updateMirror).coerceAtLeast(0),
                 onSelectedIndexChange = { idx ->

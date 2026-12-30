@@ -1,6 +1,6 @@
 # NovaClash
 
-基于 **Kotlin Compose Multiplatform** + **官方 Miuix** 构建的跨平台网络代理客户端，覆盖 **Windows 桌面端（Rust Tauri v2 + Windows Service）** 与 **Android 原生端（VpnService）**，共享核心界面与业务逻辑，内核采用 **Mihomo (Clash.Meta)**。
+基于 **Kotlin Compose Multiplatform** + **官方 Miuix** 构建的跨平台网络代理客户端，覆盖 **Windows / macOS 桌面端（Rust Tauri v2 + 系统服务）** 与 **Android 原生端（VpnService）**，共享核心界面与业务逻辑，内核采用 **Mihomo (Clash.Meta)**。
 
 ## 主要特性
 
@@ -22,6 +22,7 @@
   - 详见 [插件能力说明](docs/plugin-capabilities.md)
 - **平台原生能力**：
   - **Windows 桌面端**：独立 Windows Service（`novaclash-service.exe`，免 UAC 开启 TUN）、单实例限制、关闭最小化到托盘、可选托盘轻量模式、开机自启与静默启动、支持 NSIS 安装版与 `.portable` 便携版
+  - **macOS 桌面端**：独立 LaunchDaemon 系统服务（`novaclash-service`，授权后免重复提权开启 TUN）、`networksetup` 系统代理与恢复、`LaunchAgents` 开机自启、状态栏菜单与 Dock 唤起、支持 `.app` / `.dmg` 打包
   - **Android 原生端**：非 Root `VpnService` 整机代理（IPv4/IPv6 TUN + DNS 劫持）、原生系统返回手势与侧滑返回
   - **通用能力**：加密本地备份与 WebDAV 云端同步、后台日志捕获与一键导出诊断日志（自动脱敏）
 
@@ -87,7 +88,46 @@ pnpm tauri build --bundles nsis
 
 ---
 
-### 二、Android 端
+### 二、macOS 桌面端
+
+#### 1. 环境准备
+
+- **Xcode Command Line Tools**（`xcode-select --install`）
+- **JDK 21**、**Rust 工具链** 与 **Node.js / pnpm**
+
+#### 2. 放置内核与地理数据库
+
+下载对应架构的 `mihomo-darwin-arm64` 或 `mihomo-darwin-amd64`（解压重命名为 `mihomo` 并赋予可执行权限）以及 `geoip.metadb`、`GeoSite.dat`，放到 `src-tauri/resources/` 目录：
+
+```text
+src-tauri/resources/
+├── mihomo
+├── geoip.metadb
+└── GeoSite.dat
+```
+
+#### 3. 开发调试与打包
+
+```bash
+# 安装前端 CLI 依赖
+pnpm install
+
+# 编译前端并运行 Rust 单测与系统服务
+./gradlew syncDist --no-daemon
+cd src-tauri
+cargo test --lib
+cargo build --release --bin novaclash-service
+cp target/release/novaclash-service resources/novaclash-service
+
+# 启动开发版或构建 macOS .app / .dmg
+cd ..
+pnpm tauri dev
+# pnpm tauri build
+```
+
+---
+
+### 三、Android 端
 
 #### 1. 环境准备
 

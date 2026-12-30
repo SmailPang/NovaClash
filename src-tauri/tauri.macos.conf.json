@@ -1,0 +1,35 @@
+{
+  "app": {
+    "windows": [
+      {
+        "title": "NovaClash",
+        "width": 1120,
+        "height": 720,
+        "center": true,
+        "decorations": true,
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true,
+        "trafficLightPosition": {
+          "x": 18,
+          "y": 24
+        },
+        "dragDropEnabled": false,
+        "maximizable": false,
+        "resizable": false,
+        "visible": false
+      }
+    ]
+  },
+  "bundle": {
+    "targets": ["app", "dmg"],
+    "resources": [
+      "resources/mihomo",
+      "resources/novaclash-service",
+      "resources/geoip.metadb",
+      "resources/GeoSite.dat"
+    ],
+    "macOS": {
+      "minimumSystemVersion": "12.0"
+    }
+  }
+}
