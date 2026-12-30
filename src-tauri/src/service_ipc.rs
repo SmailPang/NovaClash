@@ -305,7 +305,7 @@ pub fn run_elevated_service_cmd(arg: &str) -> Result<(), String> {
 
 #[cfg(target_os = "macos")]
 pub fn run_elevated_service_cmd(arg: &str) -> Result<(), String> {
-    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 
     if !matches!(arg, "install" | "uninstall") {
         return Err("不支持的服务管理命令".to_string());
@@ -319,18 +319,25 @@ pub fn run_elevated_service_cmd(arg: &str) -> Result<(), String> {
         return Err(format!("未找到服务程序：{}", bin.display()));
     }
 
-    // Stage the binary outside TCC-protected user folders (e.g. ~/Documents, ~/Downloads)
-    // because macOS elevated osascript subshells cannot read files inside those folders.
-    let mut staged_path: Option<PathBuf> = None;
+    // Stage the binary inside a private 0700 random directory under the user's temp dir
+    // (outside TCC-protected ~/Documents or ~/Downloads, and immune to /tmp symlink/TOCTOU races).
+    let mut staged_dir: Option<PathBuf> = None;
     let exec_bin = if arg == "install" {
-        let tmp = PathBuf::from(format!(
-            "/tmp/novaclash-service-install-{}",
-            std::process::id()
+        let dir = std::env::temp_dir().join(format!(
+            "novaclash-service-install-{}",
+            uuid::Uuid::new_v4()
         ));
-        let _ = std::fs::remove_file(&tmp);
-        std::fs::copy(&bin, &tmp).map_err(|e| format!("暂存服务程序失败：{e}"))?;
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&dir)
+            .map_err(|e| format!("创建临时安装目录失败：{e}"))?;
+        let tmp = dir.join("novaclash-service");
+        if let Err(e) = std::fs::copy(&bin, &tmp) {
+            let _ = std::fs::remove_dir_all(&dir);
+            return Err(format!("暂存服务程序失败：{e}"));
+        }
         let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755));
-        staged_path = Some(tmp.clone());
+        staged_dir = Some(dir);
         tmp
     } else {
         bin
@@ -346,8 +353,8 @@ pub fn run_elevated_service_cmd(arg: &str) -> Result<(), String> {
         .output()
         .map_err(|e| format!("无法拉起管理员授权：{e}"));
 
-    if let Some(tmp) = staged_path {
-        let _ = std::fs::remove_file(tmp);
+    if let Some(dir) = staged_dir {
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     let output = output?;
