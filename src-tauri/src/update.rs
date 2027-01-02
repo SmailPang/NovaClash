@@ -376,6 +376,43 @@ pub fn update_progress() -> DownloadProgress {
     progress_store().lock().unwrap().clone()
 }
 
+#[cfg(windows)]
+fn shell_open_windows(target: &std::path::Path) -> Result<(), String> {
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+    fn to_wide(s: &OsStr) -> Vec<u16> {
+        s.encode_wide().chain(std::iter::once(0)).collect()
+    }
+
+    let verb = to_wide(OsStr::new("open"));
+    let file = to_wide(target.as_os_str());
+    let dir = target.parent().map(|p| to_wide(p.as_os_str()));
+    let dir_ptr = dir.as_ref().map_or(std::ptr::null(), |d| d.as_ptr());
+
+    // SAFETY: all wide strings are null-terminated and remain valid for the call duration.
+    let result = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            verb.as_ptr(),
+            file.as_ptr(),
+            std::ptr::null(),
+            dir_ptr,
+            SW_SHOWNORMAL,
+        )
+    };
+    let code = result as isize;
+    if code > 32 {
+        Ok(())
+    } else if code == 5 {
+        Err("启动安装程序被取消或权限不足".into())
+    } else {
+        Err(format!("启动安装程序失败（ShellExecute 错误码：{code}）"))
+    }
+}
+
 #[tauri::command]
 pub fn install_update(path: String) -> Result<bool, String> {
     let target = PathBuf::from(&path);
@@ -385,9 +422,7 @@ pub fn install_update(path: String) -> Result<bool, String> {
     #[cfg(windows)]
     {
         if path.to_ascii_lowercase().ends_with(".exe") {
-            std::process::Command::new(&target)
-                .spawn()
-                .map_err(|e| format!("启动安装程序失败：{e}"))?;
+            shell_open_windows(&target)?;
         } else {
             let parent = target.parent().unwrap_or(&target);
             std::process::Command::new("explorer.exe")
