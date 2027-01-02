@@ -1274,78 +1274,82 @@ private fun UpdateDialog(app: ClashStore) {
         summary = "当前版本 v$currentVer" + if (assetSize > 0L) " · 安装包 ${formatUpdateBytes(assetSize)}" else "",
         onDismissRequest = { if (!downloading) app.updateDialogOpen = false }
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            if (notes.isNotBlank()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 160.dp)
-                        .verticalScroll(rememberScrollState())
-                ) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                if (notes.isNotBlank()) {
                     Text(
                         text = notes,
                         style = MiuixTheme.textStyles.body2,
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary
                     )
                 }
-            }
-            if (assetName.isNotBlank()) {
-                Text(
-                    text = "安装包：$assetName",
-                    style = MiuixTheme.textStyles.footnote1,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantActions
-                )
-            }
-            WindowDropdownPreference(
-                items = app.updateMirrors,
-                title = "下载线路",
-                summary = "如遇无法直连请尝试切换",
-                enabled = !downloading,
-                selectedIndex = app.updateMirrors.indexOf(app.updateMirror).coerceAtLeast(0),
-                onSelectedIndexChange = { idx ->
-                    app.chooseUpdateMirror(app.updateMirrors[idx])
+                if (assetName.isNotBlank()) {
+                    Text(
+                        text = "安装包：$assetName",
+                        style = MiuixTheme.textStyles.footnote1,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantActions
+                    )
                 }
-            )
-            if (downloading) {
-                val total = app.updateTotalBytes.coerceAtLeast(assetSize)
-                val progress = if (total > 0L) {
-                    (app.updateDownloadedBytes.toFloat() / total.toFloat()).coerceIn(0f, 1f)
-                } else {
-                    null
-                }
-                LinearProgressIndicator(
-                    progress = progress,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                val progressText = buildString {
-                    append(formatUpdateBytes(app.updateDownloadedBytes))
-                    if (total > 0L) {
-                        append(" / ")
-                        append(formatUpdateBytes(total))
+                WindowDropdownPreference(
+                    items = app.updateMirrors,
+                    title = "下载线路",
+                    summary = "如遇无法直连请尝试切换",
+                    enabled = !downloading,
+                    selectedIndex = app.updateMirrors.indexOf(app.updateMirror).coerceAtLeast(0),
+                    onSelectedIndexChange = { idx ->
+                        app.chooseUpdateMirror(app.updateMirrors[idx])
                     }
-                    if (app.updateSpeedBps > 0L) {
-                        append(" · ")
-                        append(formatUpdateBytes(app.updateSpeedBps))
-                        append("/s")
+                )
+                if (downloading) {
+                    val total = app.updateTotalBytes.coerceAtLeast(assetSize)
+                    val progress = if (total > 0L) {
+                        (app.updateDownloadedBytes.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                    } else {
+                        null
                     }
+                    LinearProgressIndicator(
+                        progress = progress,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    val progressText = buildString {
+                        append(formatUpdateBytes(app.updateDownloadedBytes))
+                        if (total > 0L) {
+                            append(" / ")
+                            append(formatUpdateBytes(total))
+                        }
+                        if (app.updateSpeedBps > 0L) {
+                            append(" · ")
+                            append(formatUpdateBytes(app.updateSpeedBps))
+                            append("/s")
+                        }
+                    }
+                    Text(
+                        text = progressText,
+                        style = MiuixTheme.textStyles.footnote1,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                    )
+                } else if (ready) {
+                    Text(
+                        text = "安装包下载完成，点击下方按钮立即安装。",
+                        style = MiuixTheme.textStyles.body2,
+                        color = MiuixTheme.colorScheme.primary
+                    )
+                } else if (hasError && app.updateError.isNotBlank()) {
+                    Text(
+                        text = app.updateError,
+                        style = MiuixTheme.textStyles.footnote1,
+                        color = Color(0xFFD93025)
+                    )
                 }
-                Text(
-                    text = progressText,
-                    style = MiuixTheme.textStyles.footnote1,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-                )
-            } else if (ready) {
-                Text(
-                    text = "安装包下载完成，点击下方按钮立即安装。",
-                    style = MiuixTheme.textStyles.body2,
-                    color = MiuixTheme.colorScheme.primary
-                )
-            } else if (hasError && app.updateError.isNotBlank()) {
-                Text(
-                    text = app.updateError,
-                    style = MiuixTheme.textStyles.footnote1,
-                    color = Color(0xFFD93025)
-                )
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 TextButton(
