@@ -573,7 +573,7 @@ fun OverviewDashboard(app: ClashStore) {
         AdaptiveCard(
             modifier = Modifier
                 .fillMaxWidth()
-                .then(if (mobile) Modifier.heightIn(min = 200.dp) else Modifier.height(216.dp))
+                .height(if (mobile) 212.dp else 216.dp)
                 .onGloballyPositioned { cardRootPos = it.positionInRoot() },
             insideMargin = PaddingValues(0.dp),
             colors = CardDefaults.defaultColors(
@@ -582,8 +582,7 @@ fun OverviewDashboard(app: ClashStore) {
         ) {
             Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .then(if (mobile) Modifier else Modifier.fillMaxHeight())
+                    .fillMaxSize()
                     .drawBehind {
                         drawRect(baseCardBg)
                         val p = revealProgress.value
@@ -605,129 +604,135 @@ fun OverviewDashboard(app: ClashStore) {
                     .padding(if (mobile) 16.dp else 20.dp)
             ) {
                 if (mobile) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        Text(
-                            text = "连接概览",
-                            style = MiuixTheme.textStyles.subtitle,
-                            color = MiuixTheme.colorScheme.onBackgroundVariant
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        Column(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.SpaceBetween
                         ) {
-                            CountryFlagIcon(
-                                code = ipInfo.countryCode,
-                                onClick = if (app.native && !app.ipLoading) {
-                                    { app.syncIp(force = true) }
-                                } else null
+                            Text(
+                                text = "连接概览",
+                                style = MiuixTheme.textStyles.subtitle,
+                                color = MiuixTheme.colorScheme.onBackgroundVariant
                             )
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(end = 76.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                CountryFlagIcon(
+                                    code = ipInfo.countryCode,
+                                    onClick = if (app.native && !app.ipLoading) {
+                                        { app.syncIp(force = true) }
+                                    } else null
+                                )
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    Text(
-                                        text = if (hideIp) "***.***.***.***" else ipInfo.ip,
-                                        style = MiuixTheme.textStyles.title4.copy(
-                                            fontWeight = FontWeight.Bold,
-                                            fontFeatureSettings = "tnum"
-                                        ),
-                                        color = MiuixTheme.colorScheme.onSurfaceContainer,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f, fill = false)
-                                    )
-                                    IconButton(
-                                        onClick = { hideIp = !hideIp },
-                                        minWidth = 28.dp,
-                                        minHeight = 28.dp
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(2.dp)
                                     ) {
-                                        Icon(
-                                            imageVector = (if (hideIp) sym.Hide else sym.Show).toImageVector(),
-                                            contentDescription = if (hideIp) "显示 IP" else "隐藏 IP",
-                                            modifier = Modifier.size(16.dp),
-                                            tint = MiuixTheme.colorScheme.onSurfaceVariantActions
+                                        Text(
+                                            text = if (hideIp) "***.***.***.***" else ipInfo.ip,
+                                            style = MiuixTheme.textStyles.title4.copy(
+                                                fontWeight = FontWeight.Bold,
+                                                fontFeatureSettings = "tnum"
+                                            ),
+                                            color = MiuixTheme.colorScheme.onSurfaceContainer,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false)
                                         )
+                                        IconButton(
+                                            onClick = { hideIp = !hideIp },
+                                            minWidth = 28.dp,
+                                            minHeight = 28.dp
+                                        ) {
+                                            Icon(
+                                                imageVector = (if (hideIp) sym.Hide else sym.Show).toImageVector(),
+                                                contentDescription = if (hideIp) "显示 IP" else "隐藏 IP",
+                                                modifier = Modifier.size(16.dp),
+                                                tint = MiuixTheme.colorScheme.onSurfaceVariantActions
+                                            )
+                                        }
                                     }
-                                }
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    if (ipInfo.ipType.isNotBlank() && ipInfo.purity.isNotBlank()) {
-                                        IpTag(ipInfo.ipType, tagBg, tagFg)
-                                        IpTag(ipInfo.purity, tagBg, tagFg)
-                                    } else if (ipInfo.ip != "检测失败") {
-                                        IpTag("检测中", tagBg, tagFg)
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        if (ipInfo.ipType.isNotBlank() && ipInfo.purity.isNotBlank()) {
+                                            IpTag(ipInfo.ipType, tagBg, tagFg)
+                                            IpTag(ipInfo.purity, tagBg, tagFg)
+                                        } else if (ipInfo.ip != "检测失败") {
+                                            IpTag("检测中", tagBg, tagFg)
+                                        }
                                     }
                                 }
                             }
-                            AdaptiveFab(
-                                onClick = {
-                                    if (!app.busy) app.execute(if (active) "stop_kernel" else "start_kernel")
-                                },
-                                modifier = Modifier.onGloballyPositioned { coords ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                                verticalAlignment = Alignment.Bottom
+                            ) {
+                                Column(
+                                    modifier = Modifier.width(86.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = "运行时间",
+                                        style = MiuixTheme.textStyles.footnote2,
+                                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                    )
+                                    Text(
+                                        text = formatUptime(uptimeSeconds),
+                                        style = MiuixTheme.textStyles.body1.copy(
+                                            fontWeight = FontWeight.Medium,
+                                            fontFeatureSettings = "tnum"
+                                        ),
+                                        color = MiuixTheme.colorScheme.onSurfaceContainer,
+                                        maxLines = 1
+                                    )
+                                }
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = "提供商",
+                                        style = MiuixTheme.textStyles.footnote2,
+                                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                    )
+                                    Text(
+                                        text = ipInfo.provider,
+                                        style = MiuixTheme.textStyles.body1.copy(fontWeight = FontWeight.Medium),
+                                        color = MiuixTheme.colorScheme.onSurfaceContainer,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                        AdaptiveFab(
+                            onClick = {
+                                if (!app.busy) app.execute(if (active) "stop_kernel" else "start_kernel")
+                            },
+                            modifier = Modifier
+                                .align(Alignment.CenterEnd)
+                                .onGloballyPositioned { coords ->
                                     val pos = coords.positionInRoot()
                                     val cx = pos.x - cardRootPos.x + coords.size.width / 2f
                                     val cy = pos.y - cardRootPos.y + coords.size.height / 2f
                                     fabCenterInCard = Offset(cx, cy)
                                 },
-                                size = 56.dp,
-                                containerColor = fabBg
-                            ) {
-                                Icon(
-                                    imageVector = (if (active) sym.Pause else sym.Play).toImageVector(),
-                                    contentDescription = if (active) "暂停运行" else "开始运行",
-                                    modifier = Modifier.size(24.dp),
-                                    tint = Color.White
-                                )
-                            }
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(16.dp),
-                            verticalAlignment = Alignment.Top
+                            size = 64.dp,
+                            containerColor = fabBg
                         ) {
-                            Column(
-                                modifier = Modifier.width(86.dp),
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                Text(
-                                    text = "运行时间",
-                                    style = MiuixTheme.textStyles.footnote2,
-                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-                                )
-                                Text(
-                                    text = formatUptime(uptimeSeconds),
-                                    style = MiuixTheme.textStyles.body1.copy(
-                                        fontWeight = FontWeight.Medium,
-                                        fontFeatureSettings = "tnum"
-                                    ),
-                                    color = MiuixTheme.colorScheme.onSurfaceContainer,
-                                    maxLines = 1
-                                )
-                            }
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                Text(
-                                    text = "提供商",
-                                    style = MiuixTheme.textStyles.footnote2,
-                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-                                )
-                                Text(
-                                    text = ipInfo.provider,
-                                    style = MiuixTheme.textStyles.body1.copy(fontWeight = FontWeight.Medium),
-                                    color = MiuixTheme.colorScheme.onSurfaceContainer,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
+                            Icon(
+                                imageVector = (if (active) sym.Pause else sym.Play).toImageVector(),
+                                contentDescription = if (active) "暂停运行" else "开始运行",
+                                modifier = Modifier.size(28.dp),
+                                tint = Color.White
+                            )
                         }
                     }
                 } else {
